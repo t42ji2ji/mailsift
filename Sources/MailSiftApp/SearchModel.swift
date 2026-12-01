@@ -485,7 +485,7 @@ final class SearchModel {
     func undoLast() {
         guard var u = undo, u.status == nil, let lib = app.library else { return }
         undoTimer?.cancel()
-        u.status = "復原中…"
+        u.status = L("復原中…", "Undoing…")
         undo = u
         let m = u.meta
         let role: MailboxRole = u.action == .junk ? .spam : .trash
@@ -502,7 +502,7 @@ final class SearchModel {
                         offerUndo(u, for: 5)
                         return
                     }
-                    u.status = "已移回收件匣"
+                    u.status = L("已移回收件匣", "Moved back to Inbox")
                     u.done = true
                     offerUndo(u, for: 2)
                     app.resync()  // restored mail returns to the index
@@ -510,7 +510,7 @@ final class SearchModel {
                 }
                 try? await Task.sleep(for: .milliseconds(250))
             }
-            u.status = role == .spam ? "在垃圾郵件裡找不到這封信" : "在垃圾桶裡找不到這封信"
+            u.status = role == .spam ? L("在垃圾郵件裡找不到這封信", "Couldn’t find this message in Junk") : L("在垃圾桶裡找不到這封信", "Couldn’t find this message in Trash")
             offerUndo(u, for: 5)
         }
     }
@@ -528,7 +528,7 @@ final class SearchModel {
 
     static func describe(_ error: Error) -> String {
         if case MailSourceError.automationDenied = error {
-            return "MailSift 沒有控制 Mail 的權限。到「系統設定 › 隱私權與安全性 › 自動化」允許 MailSift 控制 Mail。"
+            return L("MailSift 沒有控制 Mail 的權限。到「系統設定 › 隱私權與安全性 › 自動化」允許 MailSift 控制 Mail。", "MailSift isn’t allowed to control Mail. Allow it in System Settings › Privacy & Security › Automation.")
         }
         return error.localizedDescription
     }

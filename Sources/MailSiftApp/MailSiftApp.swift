@@ -20,15 +20,16 @@ struct MailSiftApp: App {
 
 struct RootView: View {
     let app: AppModel
+    @AppStorage(AppLanguage.key) private var language = AppLanguage.system
 
     var body: some View {
         switch app.readiness {
         case .checking:
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         case .needsFullDiskAccess:
-            AccessView(app: app, failure: nil)
+            AccessView(app: app, failure: nil).id(language)
         case .failed(let message):
-            AccessView(app: app, failure: message)
+            AccessView(app: app, failure: message).id(language)
         case .ready:
             MainView(app: app)
         }
@@ -43,20 +44,20 @@ struct AccessView: View {
         VStack(alignment: .leading, spacing: 22) {
             Wordmark()
             if let failure {
-                Text("無法讀取 Mail 資料").font(.system(size: 26, weight: .semibold))
+                Text(L("無法讀取 Mail 資料", "Can’t Read Mail Data")).font(.system(size: 26, weight: .semibold))
                 Text(failure).foregroundStyle(Theme.muted).textSelection(.enabled)
-                Button("重新檢查") { app.start() }.buttonStyle(InkButtonStyle())
+                Button(L("重新檢查", "Check Again")) { app.start() }.buttonStyle(InkButtonStyle())
             } else {
-                Text("需要完整磁碟取用權限").font(.system(size: 26, weight: .semibold))
+                Text(L("需要完整磁碟取用權限", "Full Disk Access Required")).font(.system(size: 26, weight: .semibold))
                 VStack(alignment: .leading, spacing: 12) {
-                    Step(n: 1, text: "打開「系統設定 › 隱私權與安全性 › 完整磁碟取用權限」")
-                    Step(n: 2, text: "開啟 MailSift")
+                    Step(n: 1, text: L("打開「系統設定 › 隱私權與安全性 › 完整磁碟取用權限」", "Open System Settings › Privacy & Security › Full Disk Access"))
+                    Step(n: 2, text: L("開啟 MailSift", "Turn on MailSift"))
                                     }
                 HStack(spacing: 10) {
-                    Button("打開系統設定") { app.openFullDiskAccessSettings() }
+                    Button(L("打開系統設定", "Open System Settings")) { app.openFullDiskAccessSettings() }
                         .buttonStyle(InkButtonStyle())
                         .keyboardShortcut(.defaultAction)
-                    Button("重新檢查") { app.start() }.buttonStyle(LineButtonStyle())
+                    Button(L("重新檢查", "Check Again")) { app.start() }.buttonStyle(LineButtonStyle())
                 }
             }
         }
@@ -106,14 +107,14 @@ struct MainView: View {
         var title: String {
             switch self {
             case .box(.inbox): "Inbox"
-            case .box(.flagged): "旗標"
-            case .box(.archive): "封存"
-            case .box(.sent): "寄件備份"
-            case .box(.unread): "未讀"
-            case .drafts: "草稿"
-            case .spam: "垃圾郵件"
-            case .trash: "垃圾桶"
-            case .settings: "設定"
+            case .box(.flagged): L("旗標", "Flagged")
+            case .box(.archive): L("封存", "Archive")
+            case .box(.sent): L("寄件備份", "Sent")
+            case .box(.unread): L("未讀", "Unread")
+            case .drafts: L("草稿", "Drafts")
+            case .spam: L("垃圾郵件", "Junk")
+            case .trash: L("垃圾桶", "Trash")
+            case .settings: L("設定", "Settings")
             }
         }
 
@@ -158,6 +159,7 @@ struct MainView: View {
     @State private var spam: TrashModel
     @State private var drafts: TrashModel
     @State private var agent: AgentModel
+    @AppStorage(AppLanguage.key) private var language = AppLanguage.system
 
     init(app: AppModel) {
         self.app = app
@@ -186,6 +188,7 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .id(language)  // L() is read in body, so a language change redraws everything below
         .ignoresSafeArea(.container, edges: .top)
         .onGeometryChange(for: Bool.self) { $0.size.width < 900 } action: { compactRail = $0 }
         .onChange(of: pane) { if case .box(let b) = pane { search.box = b } }
@@ -204,7 +207,7 @@ struct MainView: View {
         }
         .overlay(alignment: .topLeading) {
             // Sits in the title bar row, right of the traffic lights.
-            IconButton(symbol: "sidebar.left", help: showRail ? "收起側邊欄" : "展開側邊欄") {
+            IconButton(symbol: "sidebar.left", help: showRail ? L("收起側邊欄", "Hide Sidebar") : L("展開側邊欄", "Show Sidebar")) {
                 withAnimation(.easeInOut(duration: 0.2)) { showRail.toggle() }
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
@@ -261,7 +264,7 @@ struct MainView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(showAccounts ? "收起帳號" : "選擇帳號")
+                        .help(showAccounts ? L("收起帳號", "Hide Accounts") : L("選擇帳號", "Choose Accounts"))
                     }
                 }
             if showAccounts, !iconsOnly, search.accounts.count + search.syncingAccounts.count > 1 {
@@ -336,12 +339,12 @@ private struct SyncingAccountItem: View {
             ProgressView().controlSize(.mini).frame(width: 16)
             Text(account).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
-            Text("同步中").font(.system(size: 11)).foregroundStyle(Theme.faint)
+            Text(L("同步中", "Syncing")).font(.system(size: 11)).foregroundStyle(Theme.faint)
         }
         .padding(.leading, 20)
         .padding(.trailing, 6)
         .frame(height: 26)
-        .help("\(account)：Apple Mail 還在下載這個帳號的信，下載好就會出現")
+        .help(L("\(account)：Apple Mail 還在下載這個帳號的信，下載好就會出現", "\(account): Apple Mail is still downloading this account’s mail; it appears once the download finishes"))
     }
 }
 

@@ -21,14 +21,14 @@ struct AttachmentStrip: View {
     var body: some View {
         if !files.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Eyebrow("附件 · \(files.count)")
+                Eyebrow(L("附件 · \(files.count)", files.count == 1 ? "1 Attachment" : "\(files.count) Attachments"))
                 FlowLayout(spacing: 8) {
                     ForEach(files) { a in
                         AttachmentChip(attachment: a, downloaded: a.isDownloaded || fetched.contains(a.part), downloading: downloading.contains(a.part)) { open(a, reveal: false) }
                             .contextMenu {
-                                Button("打開") { open(a, reveal: false) }
-                                Button("在 Finder 中顯示") { open(a, reveal: true) }
-                                Button("存到下載項目") { saveToDownloads(a) }
+                                Button(L("打開", "Open")) { open(a, reveal: false) }
+                                Button(L("在 Finder 中顯示", "Show in Finder")) { open(a, reveal: true) }
+                                Button(L("存到下載項目", "Save to Downloads")) { saveToDownloads(a) }
                             }
                             .disabled(downloading.contains(a.part))
                     }
@@ -118,7 +118,7 @@ private struct AttachmentChip: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(downloaded ? attachment.filename : "點一下從伺服器下載並打開")
+        .help(downloaded ? attachment.filename : L("點一下從伺服器下載並打開", "Click to download from the server and open"))
     }
 
     private var icon: NSImage {
@@ -129,8 +129,8 @@ private struct AttachmentChip: View {
 
     private var detail: String {
         let size = attachment.size.map { Fmt.bytes(Int64($0)) }
-        if downloading { return "下載中…" }
-        return downloaded ? (size ?? attachment.mimeType) : "未下載" + (size.map { " · \($0)" } ?? "")
+        if downloading { return L("下載中…", "Downloading…") }
+        return downloaded ? (size ?? attachment.mimeType) : L("未下載", "Not Downloaded") + (size.map { " · \($0)" } ?? "")
     }
 }
 

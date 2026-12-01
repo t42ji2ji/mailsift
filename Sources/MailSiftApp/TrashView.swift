@@ -21,9 +21,9 @@ final class TrashModel {
         self.role = role
     }
 
-    var title: String { role == .spam ? "垃圾郵件" : role == .drafts ? "草稿" : "垃圾桶" }
+    var title: String { role == .spam ? L("垃圾郵件", "Junk") : role == .drafts ? L("草稿", "Drafts") : L("垃圾桶", "Trash") }
     /// Both move the mail back to the inbox.
-    var restoreLabel: String { role == .spam ? "不是垃圾郵件" : "還原" }
+    var restoreLabel: String { role == .spam ? L("不是垃圾郵件", "Not Junk") : L("還原", "Restore") }
 
     func reload() {
         guard let lib = app.library else { return }
@@ -57,7 +57,9 @@ final class TrashModel {
         Task {
             do {
                 let r = try await lib.perform(.restore, ids: ids)
-                result = "已移回收件匣 \(Fmt.count(r.succeeded.count)) 封" + (r.failed.isEmpty ? "" : " · 失敗 \(Fmt.count(r.failed.count)) 封")
+                result = r.failed.isEmpty
+                    ? L("已移回收件匣 \(Fmt.count(r.succeeded.count)) 封", "Moved \(Fmt.count(r.succeeded.count)) to Inbox")
+                    : L("已移回收件匣 \(Fmt.count(r.succeeded.count)) 封 · 失敗 \(Fmt.count(r.failed.count)) 封", "Moved \(Fmt.count(r.succeeded.count)) to Inbox · \(Fmt.count(r.failed.count)) failed")
             } catch {
                 result = SearchModel.describe(error)
             }
@@ -77,7 +79,9 @@ final class TrashModel {
         Task {
             do {
                 let r = try await lib.perform(.deletePermanently, ids: ids)
-                result = "已永久刪除 \(Fmt.count(r.succeeded.count)) 封" + (r.failed.isEmpty ? "" : " · 失敗 \(Fmt.count(r.failed.count)) 封")
+                result = r.failed.isEmpty
+                    ? L("已永久刪除 \(Fmt.count(r.succeeded.count)) 封", "Deleted \(Fmt.count(r.succeeded.count)) permanently")
+                    : L("已永久刪除 \(Fmt.count(r.succeeded.count)) 封 · 失敗 \(Fmt.count(r.failed.count)) 封", "Deleted \(Fmt.count(r.succeeded.count)) permanently · \(Fmt.count(r.failed.count)) failed")
             } catch {
                 result = SearchModel.describe(error)
             }
@@ -119,21 +123,21 @@ struct TrashView: View {
         }
         .padding(.horizontal, 22)
         .padding(.top, 44)
-        .confirmationDialog("永久刪除 \(Fmt.count(model.selection.count)) 封郵件？", isPresented: $confirmingDelete) {
-            Button("永久刪除", role: .destructive) { model.deletePermanently() }
+        .confirmationDialog(L("永久刪除 \(Fmt.count(model.selection.count)) 封郵件？", model.selection.count == 1 ? "Permanently delete 1 message?" : "Permanently delete \(Fmt.count(model.selection.count)) messages?"), isPresented: $confirmingDelete) {
+            Button(L("永久刪除", "Delete Permanently"), role: .destructive) { model.deletePermanently() }
         } message: {
-            Text("刪除後無法復原。")
+            Text(L("刪除後無法復原。", "You can’t undo this action."))
         }
         .padding(.bottom, 12)
     }
 
     private var actions: some View {
         HStack(spacing: 10) {
-            Button(model.selection.isEmpty ? model.restoreLabel : "\(model.restoreLabel) · \(Fmt.count(model.selection.count)) 封") { model.restore() }
+            Button(model.selection.isEmpty ? model.restoreLabel : L("\(model.restoreLabel) · \(Fmt.count(model.selection.count)) 封", "\(model.restoreLabel) · \(Fmt.count(model.selection.count))")) { model.restore() }
                 .buttonStyle(InkButtonStyle())
                 .disabled(model.selection.isEmpty || model.restoring != nil)
             if model.role == .trash {
-                Button("永久刪除") { confirmingDelete = true }
+                Button(L("永久刪除", "Delete Permanently")) { confirmingDelete = true }
                     .buttonStyle(LineButtonStyle())
                     .disabled(model.selection.isEmpty || model.restoring != nil)
             }
@@ -144,7 +148,7 @@ struct TrashView: View {
 
     @ViewBuilder private var list: some View {
         if model.items.isEmpty {
-            Message(symbol: model.role == .spam ? "xmark.bin" : model.role == .drafts ? "doc.text" : "trash", text: model.loading ? "讀取中" : "\(model.title)是空的")
+            Message(symbol: model.role == .spam ? "xmark.bin" : model.role == .drafts ? "doc.text" : "trash", text: model.loading ? L("讀取中", "Loading") : L("\(model.title)是空的", "\(model.title) Is Empty"))
         } else {
             List(model.items, selection: $model.selection) { meta in
                 VStack(alignment: .leading, spacing: 3) {
@@ -153,7 +157,7 @@ struct TrashView: View {
                         Spacer()
                         Text(Fmt.short(meta.date)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.muted)
                     }
-                    Text(meta.subject.isEmpty ? "（無主旨）" : meta.subject).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text(meta.subject.isEmpty ? L("（無主旨）", "(No Subject)") : meta.subject).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 .padding(.vertical, 3)
             }
@@ -166,7 +170,7 @@ struct TrashView: View {
         if let m = model.preview {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(m.meta.subject.isEmpty ? "（無主旨）" : m.meta.subject)
+                    Text(m.meta.subject.isEmpty ? L("（無主旨）", "(No Subject)") : m.meta.subject)
                         .font(.system(size: 20, weight: .semibold))
                     Text("\(Fmt.sender(m.meta)) · \(Fmt.date.string(from: m.meta.date)) · \(m.meta.mailbox.account)")
                         .font(.system(size: 12)).foregroundStyle(Theme.muted)
@@ -181,7 +185,7 @@ struct TrashView: View {
                 .frame(maxWidth: .infinity)
             }
         } else if model.selection.count > 1 {
-            Message(symbol: "square.stack", text: "已選 \(Fmt.count(model.selection.count)) 封")
+            Message(symbol: "square.stack", text: L("已選 \(Fmt.count(model.selection.count)) 封", model.selection.count == 1 ? "1 Message Selected" : "\(Fmt.count(model.selection.count)) Messages Selected"))
         } else {
             Image(systemName: "trash").font(.system(size: 28, weight: .ultraLight)).foregroundStyle(Theme.faint)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -36,7 +36,7 @@ struct MessageDetailView: View {
                             VStack(alignment: .leading, spacing: 26) {
                                 header(m)
                                 Rectangle().fill(Theme.hairline).frame(height: 1)
-                                Text(m.bodyText.isEmpty ? AttributedString("（沒有文字內容）") : Linkify.attributed(m.bodyText, highlight: model.terms))
+                                Text(m.bodyText.isEmpty ? AttributedString(L("（沒有文字內容）", "(No text content)")) : Linkify.attributed(m.bodyText, highlight: model.terms))
                                     .font(.system(size: 14))
                                     .lineSpacing(5)
                                     .foregroundStyle(m.bodyText.isEmpty ? Theme.muted : Theme.ink)
@@ -73,12 +73,12 @@ struct MessageDetailView: View {
 
     private func subjectLine(_ m: ParsedMessage) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(m.meta.subject.isEmpty ? "（無主旨）" : m.meta.subject)
+            Text(m.meta.subject.isEmpty ? L("（無主旨）", "(No Subject)") : m.meta.subject)
                 .font(.system(size: 22, weight: .semibold))
                 .tracking(-0.3)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            IconButton(symbol: m.meta.isFlagged ? "flag.fill" : "flag", help: m.meta.isFlagged ? "移除旗標（S）" : "加旗標（S）",
+            IconButton(symbol: m.meta.isFlagged ? "flag.fill" : "flag", help: m.meta.isFlagged ? L("移除旗標（S）", "Unflag (S)") : L("加旗標（S）", "Flag (S)"),
                        tint: m.meta.isFlagged ? Theme.flag : nil) {
                 model.perform(m.meta.isFlagged ? .unflag : .flag)
             }
@@ -107,19 +107,19 @@ struct MessageDetailView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(showDetails ? "收合寄件資訊" : "顯示寄件資訊")
+                    .help(showDetails ? L("收合寄件資訊", "Hide Details") : L("顯示寄件資訊", "Show Details"))
                     if showDetails {
                         VStack(alignment: .leading, spacing: 3) {
                             if !m.meta.senderName.isEmpty { Text(m.meta.senderAddress) }
-                            Text("給 " + (m.to.isEmpty ? "—" : m.to.joined(separator: ", ")))
-                            if !m.cc.isEmpty { Text("副本 " + m.cc.joined(separator: ", ")) }
+                            Text(L("給 ", "To: ") + (m.to.isEmpty ? "—" : m.to.joined(separator: ", ")))
+                            if !m.cc.isEmpty { Text(L("副本 ", "Cc: ") + m.cc.joined(separator: ", ")) }
                             Text(m.meta.mailbox.account)
                         }
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.muted)
                         .textSelection(.enabled)
                     } else {
-                        Text("給 " + (m.to.isEmpty ? "—" : m.to.joined(separator: ", ")))
+                        Text(L("給 ", "To: ") + (m.to.isEmpty ? "—" : m.to.joined(separator: ", ")))
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.muted)
                             .lineLimit(1)
@@ -134,42 +134,42 @@ struct MessageDetailView: View {
     private func actionBar(_ m: ParsedMessage, hasHTML: Bool) -> some View {
         let meta = m.meta
         return HStack(spacing: 4) {
-            if let onBack { IconButton(symbol: "chevron.left", help: "回到列表", action: onBack) }
-            IconButton(symbol: "arrowshape.turn.up.left", help: "回覆（⌘R）") { model.compose(.reply) }
+            if let onBack { IconButton(symbol: "chevron.left", help: L("回到列表", "Back to List"), action: onBack) }
+            IconButton(symbol: "arrowshape.turn.up.left", help: L("回覆（⌘R）", "Reply (⌘R)")) { model.compose(.reply) }
                 .keyboardShortcut("r", modifiers: .command)
-            IconButton(symbol: "arrowshape.turn.up.left.2", help: "全部回覆（⇧⌘R）") { model.compose(.replyAll) }
+            IconButton(symbol: "arrowshape.turn.up.left.2", help: L("全部回覆（⇧⌘R）", "Reply All (⇧⌘R)")) { model.compose(.replyAll) }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-            IconButton(symbol: "arrowshape.turn.up.right", help: "轉寄（⇧⌘F）") { model.compose(.forward) }
+            IconButton(symbol: "arrowshape.turn.up.right", help: L("轉寄（⇧⌘F）", "Forward (⇧⌘F)")) { model.compose(.forward) }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
             if let draft = model.requestDraft {
-                IconButton(symbol: "sparkles", help: "請助理擬回覆") { draft(meta.id) }
+                IconButton(symbol: "sparkles", help: L("請助理擬回覆", "Ask the Assistant to Draft a Reply")) { draft(meta.id) }
             }
             Spacer()
             if model.actionRunning { ProgressView().controlSize(.mini).padding(.trailing, 6) }
             if model.thread.count > 1 {
-                IconButton(symbol: "bubble.left.and.text.bubble.right", help: showOriginal ? "以對話顯示" : "顯示原始信件",
+                IconButton(symbol: "bubble.left.and.text.bubble.right", help: showOriginal ? L("以對話顯示", "Show as Conversation") : L("顯示原始信件", "Show Original Message"),
                            active: !showOriginal) { showOriginal.toggle() }
                 if conversation || !hasHTML { Rectangle().fill(Theme.hairline).frame(width: 1, height: 16).padding(.horizontal, 4) }
             }
             if hasHTML, !conversation {
                 if !plainText {
-                    IconButton(symbol: remoteImages ? "photo.fill" : "photo", help: remoteImages ? "封鎖遠端圖片" : "載入遠端圖片", active: remoteImages) {
+                    IconButton(symbol: remoteImages ? "photo.fill" : "photo", help: remoteImages ? L("封鎖遠端圖片", "Block Remote Images") : L("載入遠端圖片", "Load Remote Images"), active: remoteImages) {
                         remoteOverride = !remoteImages
                     }
                 }
-                IconButton(symbol: "text.alignleft", help: plainText ? "顯示原始版面" : "顯示純文字", active: plainText) { plainText.toggle() }
+                IconButton(symbol: "text.alignleft", help: plainText ? L("顯示原始版面", "Show Original Layout") : L("顯示純文字", "Show Plain Text"), active: plainText) { plainText.toggle() }
                 Rectangle().fill(Theme.hairline).frame(width: 1, height: 16).padding(.horizontal, 4)
             }
             if let u = m.unsubscribe {
                 unsubscribeButton(u)
                 Rectangle().fill(Theme.hairline).frame(width: 1, height: 16).padding(.horizontal, 4)
             }
-            IconButton(symbol: "archivebox", help: "封存（E）") { model.perform(.archive) }
-            IconButton(symbol: "xmark.bin", help: "標為垃圾郵件") { model.perform(.junk) }
-            IconButton(symbol: meta.isRead ? "envelope.badge" : "envelope.open", help: meta.isRead ? "標為未讀（U）" : "標為已讀（U）") {
+            IconButton(symbol: "archivebox", help: L("封存（E）", "Archive (E)")) { model.perform(.archive) }
+            IconButton(symbol: "xmark.bin", help: L("標為垃圾郵件", "Mark as Junk")) { model.perform(.junk) }
+            IconButton(symbol: meta.isRead ? "envelope.badge" : "envelope.open", help: meta.isRead ? L("標為未讀（U）", "Mark as Unread (U)") : L("標為已讀（U）", "Mark as Read (U)")) {
                 model.perform(meta.isRead ? .markUnread : .markRead)
             }
-            IconButton(symbol: "trash", help: "移到垃圾桶（#）") { model.perform(.trash) }
+            IconButton(symbol: "trash", help: L("移到垃圾桶（#）", "Move to Trash (#)")) { model.perform(.trash) }
         }
         .disabled(model.actionRunning)
         .padding(.horizontal, 16)
@@ -235,7 +235,7 @@ private struct ConversationView<Subject: View>: View {
             }
             .buttonStyle(.plain)
             if isOpen {
-                Text(m.bodyText.isEmpty ? AttributedString("（沒有文字內容）") : Linkify.attributed(m.bodyText, highlight: highlight))
+                Text(m.bodyText.isEmpty ? AttributedString(L("（沒有文字內容）", "(No text content)")) : Linkify.attributed(m.bodyText, highlight: highlight))
                     .font(.system(size: 14))
                     .lineSpacing(5)
                     .foregroundStyle(m.bodyText.isEmpty ? Theme.muted : Theme.ink)
@@ -278,7 +278,7 @@ extension MessageDetailView {
         } label: {
             HStack(spacing: 5) {
                 if unsubscribe == .running { ProgressView().controlSize(.mini) }
-                Text(unsubscribe == .done ? "已退訂" : unsubscribe == .failed ? "退訂失敗，再試一次" : "退訂")
+                Text(unsubscribe == .done ? L("已退訂", "Unsubscribed") : unsubscribe == .failed ? L("退訂失敗，再試一次", "Unsubscribe Failed, Try Again") : L("退訂", "Unsubscribe"))
                 if !u.oneClick { Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)) }
             }
             .font(.system(size: 12, weight: .medium))
@@ -290,7 +290,7 @@ extension MessageDetailView {
         }
         .buttonStyle(.plain)
         .disabled(unsubscribe == .running || unsubscribe == .done)
-        .help(u.oneClick ? "直接退訂這份郵件清單" : u.web != nil ? "在瀏覽器開啟退訂頁面" : "開一封退訂信，寄出才會生效")
+        .help(u.oneClick ? L("直接退訂這份郵件清單", "Unsubscribe from this mailing list") : u.web != nil ? L("在瀏覽器開啟退訂頁面", "Open the unsubscribe page in your browser") : L("開一封退訂信，寄出才會生效", "Opens an unsubscribe email; it takes effect once you send it"))
     }
 }
 

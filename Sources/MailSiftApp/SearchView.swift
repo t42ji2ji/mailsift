@@ -51,7 +51,7 @@ struct SearchView: View {
     private var searchBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted)
-            IMESearchField(prompt: "用一句話描述你要找的信", clearToken: clearToken, onEdit: { hasText = $0 }) { model.submit($0) }
+            IMESearchField(prompt: L("用一句話描述你要找的信", "Describe the mail you’re looking for"), clearToken: clearToken, onEdit: { hasText = $0 }) { model.submit($0) }
                 .frame(height: 22)
             Spinner(app: app, model: model)
             if hasText {
@@ -59,7 +59,7 @@ struct SearchView: View {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(Theme.faint)
                 }
                 .buttonStyle(.plain)
-                .help("清除")
+                .help(L("清除", "Clear"))
                 .keyboardShortcut(.escape, modifiers: [])
             }
         }
@@ -68,10 +68,10 @@ struct SearchView: View {
         .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
         .overlay(alignment: .trailing) {
             HStack(spacing: 2) {
-                IconButton(symbol: "arrow.clockwise", help: "立即收信並重新整理（⇧⌘N）") { app.refreshNow() }
+                IconButton(symbol: "arrow.clockwise", help: L("立即收信並重新整理（⇧⌘N）", "Get New Mail and Refresh (⇧⌘N)")) { app.refreshNow() }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(app.status.phase == .syncing)
-                IconButton(symbol: "square.and.pencil", help: "新郵件（⌘N）") { Compose.newMessage() }
+                IconButton(symbol: "square.and.pencil", help: L("新郵件（⌘N）", "New Message (⌘N)")) { Compose.newMessage() }
                     .keyboardShortcut("n", modifiers: .command)
             }
             .offset(x: 70)
@@ -106,7 +106,7 @@ struct SearchView: View {
                 }
             }
         } else if model.hits.isEmpty, !model.searching {
-            Message(symbol: "tray", text: "沒有結果")
+            Message(symbol: "tray", text: L("沒有結果", "No Results"))
         } else {
             VStack(spacing: 0) {
                 sortRow
@@ -120,12 +120,12 @@ struct SearchView: View {
     /// Result count, and whether this search's results run by relevance or newest first.
     private var sortRow: some View {
         HStack(spacing: 6) {
-            Eyebrow("\(model.hits.count) 封結果")
+            Eyebrow(L("\(model.hits.count) 封結果", model.hits.count == 1 ? "1 result" : "\(model.hits.count) results"))
             Spacer()
-            CategoryChip(name: "相關", count: nil, selected: !model.newestFirst) { model.newestFirst = false }
-                .help("依相關程度排序")
-            CategoryChip(name: "最新", count: nil, selected: model.newestFirst) { model.newestFirst = true }
-                .help("依日期排序，最新的在上面")
+            CategoryChip(name: L("相關", "Relevance"), count: nil, selected: !model.newestFirst) { model.newestFirst = false }
+                .help(L("依相關程度排序", "Sort by relevance"))
+            CategoryChip(name: L("最新", "Newest"), count: nil, selected: model.newestFirst) { model.newestFirst = true }
+                .help(L("依日期排序，最新的在上面", "Sort by date, newest first"))
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
@@ -141,7 +141,7 @@ struct SearchView: View {
         Button { model.box = .inbox } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-                Text(model.box == .unread ? "未讀" : model.box == .flagged ? "旗標" : model.box == .sent ? "寄件備份" : "封存").font(.system(size: 13, weight: .semibold))
+                Text(model.box == .unread ? L("未讀", "Unread") : model.box == .flagged ? L("旗標", "Flagged") : model.box == .sent ? L("寄件備份", "Sent") : L("封存", "Archive")).font(.system(size: 13, weight: .semibold))
                 Spacer()
             }
             .padding(.horizontal, 18)
@@ -149,14 +149,14 @@ struct SearchView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("回到 Inbox（Esc）")
+        .help(L("回到 Inbox（Esc）", "Back to Inbox (Esc)"))
     }
 
     /// Unread mail on top, then flagged mail pinned (its first rows), then the rest of the inbox by date.
     private var inboxSections: [DateSection] {
-        let unread = model.unread.isEmpty ? [] : [DateSection(title: "未讀", hits: model.unread, total: model.unreadCount,
+        let unread = model.unread.isEmpty ? [] : [DateSection(title: L("未讀", "Unread"), hits: model.unread, total: model.unreadCount,
                                                                     more: (SearchModel.unreadPreview, .unread), fold: true)]
-        let pinned = model.pinned.isEmpty ? [] : [DateSection(title: "旗標", hits: model.pinned, more: (3, .flagged))]
+        let pinned = model.pinned.isEmpty ? [] : [DateSection(title: L("旗標", "Flagged"), hits: model.pinned, more: (3, .flagged))]
         return unread + pinned + DateSection.group(model.feed)
     }
 }
@@ -182,9 +182,9 @@ private struct CategoryBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                CategoryChip(name: "全部", count: nil, selected: model.category == nil) { pick(nil) }
+                CategoryChip(name: L("全部", "All"), count: nil, selected: model.category == nil) { pick(nil) }
                 ForEach(model.categories.filter { !$0.hidden && (model.categoryCounts[$0.id, default: 0] > 0 || model.category == $0.id) }) { c in
-                    CategoryChip(name: c.name, count: model.categoryCounts[c.id, default: 0], selected: model.category == c.id) {
+                    CategoryChip(name: c.displayName, count: model.categoryCounts[c.id, default: 0], selected: model.category == c.id) {
                         pick(model.category == c.id ? nil : c.id)
                     }
                 }
@@ -265,11 +265,11 @@ struct DateSection: Identifiable {
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
         let bounds: [(String, Date)] = [
-            ("今天", today),
-            ("昨天", cal.date(byAdding: .day, value: -1, to: today)!),
-            ("本週", cal.date(byAdding: .day, value: -7, to: today)!),
-            ("本月", cal.date(byAdding: .day, value: -30, to: today)!),
-            ("更早", .distantPast),
+            (L("今天", "Today"), today),
+            (L("昨天", "Yesterday"), cal.date(byAdding: .day, value: -1, to: today)!),
+            (L("本週", "This Week"), cal.date(byAdding: .day, value: -7, to: today)!),
+            (L("本月", "This Month"), cal.date(byAdding: .day, value: -30, to: today)!),
+            (L("更早", "Earlier"), .distantPast),
         ]
         var buckets = Array(repeating: [SearchHit](), count: bounds.count)
         for hit in hits {
@@ -451,22 +451,22 @@ private struct HitList: View {
 
     /// Acts on the right-clicked row without opening it, which would mark it read.
     @ViewBuilder private func menu(_ meta: MessageMeta) -> some View {
-        Button("回覆（R）") { model.compose(.reply, on: meta.id) }
-        Button("全部回覆（⇧R）") { model.compose(.replyAll, on: meta.id) }
-        Button("轉寄（F）") { model.compose(.forward, on: meta.id) }
+        Button(L("回覆（R）", "Reply (R)")) { model.compose(.reply, on: meta.id) }
+        Button(L("全部回覆（⇧R）", "Reply All (⇧R)")) { model.compose(.replyAll, on: meta.id) }
+        Button(L("轉寄（F）", "Forward (F)")) { model.compose(.forward, on: meta.id) }
         Divider()
-        Button("封存（E）") { model.perform(.archive, on: meta.id) }
-        Button(meta.isRead ? "標為未讀（U）" : "標為已讀（U）") { model.perform(meta.isRead ? .markUnread : .markRead, on: meta.id) }
-        Button(meta.isFlagged ? "移除旗標（S）" : "加旗標（S）") { model.perform(meta.isFlagged ? .unflag : .flag, on: meta.id) }
-        Button("標為垃圾郵件") { model.perform(.junk, on: meta.id) }
+        Button(L("封存（E）", "Archive (E)")) { model.perform(.archive, on: meta.id) }
+        Button(meta.isRead ? L("標為未讀（U）", "Mark as Unread (U)") : L("標為已讀（U）", "Mark as Read (U)")) { model.perform(meta.isRead ? .markUnread : .markRead, on: meta.id) }
+        Button(meta.isFlagged ? L("移除旗標（S）", "Unflag (S)") : L("加旗標（S）", "Flag (S)")) { model.perform(meta.isFlagged ? .unflag : .flag, on: meta.id) }
+        Button(L("標為垃圾郵件", "Mark as Junk")) { model.perform(.junk, on: meta.id) }
         Divider()
-        Button("移到垃圾桶（#）", role: .destructive) { model.perform(.trash, on: meta.id) }
+        Button(L("移到垃圾桶（#）", "Move to Trash (#)"), role: .destructive) { model.perform(.trash, on: meta.id) }
     }
 
     private func showAll(_ section: DateSection, opens box: BrowseBox) -> some View {
         Button { model.box = box } label: {
             HStack(spacing: 4) {
-                Text("顯示全部 \(Fmt.count(section.count)) 封")
+                Text(L("顯示全部 \(Fmt.count(section.count)) 封", "Show All \(Fmt.count(section.count))"))
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
             }
             .font(.system(size: 12, weight: .medium))
@@ -534,15 +534,15 @@ private struct UndoPill: View {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).symbolRenderingMode(.palette).foregroundStyle(.white, .green)
                     .padding(.trailing, -6)
             }
-            Text(undo.status ?? (undo.action == .junk ? "已標為垃圾郵件" : "已移到垃圾桶"))
+            Text(undo.status ?? (undo.action == .junk ? L("已標為垃圾郵件", "Marked as junk") : L("已移到垃圾桶", "Moved to Trash")))
                 .foregroundStyle(Theme.paper.opacity(0.85))
             if undo.status == nil {
                 Button(action: action) {
-                    Text("復原").fontWeight(.semibold).foregroundStyle(Theme.paper).underline(hovering)
+                    Text(L("復原", "Undo")).fontWeight(.semibold).foregroundStyle(Theme.paper).underline(hovering)
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("z", modifiers: .command)
-                .help("移回收件匣（⌘Z）")
+                .help(L("移回收件匣（⌘Z）", "Move Back to Inbox (⌘Z)"))
                 .onHover { hovering = $0 }
                 .pointerStyle(.link)
             }
@@ -594,7 +594,7 @@ private struct HitRow: View {
                         .foregroundStyle(Theme.muted)
                 }
                 HStack(spacing: 6) {
-                    Text(hit.meta.subject.isEmpty ? AttributedString("（無主旨）") : Highlight.attributed(hit.meta.subject, terms))
+                    Text(hit.meta.subject.isEmpty ? AttributedString(L("（無主旨）", "(No Subject)")) : Highlight.attributed(hit.meta.subject, terms))
                         .font(.system(size: 13))
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -661,7 +661,7 @@ private struct GroupRow: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Theme.muted)
                         .rotationEffect(.degrees(open ? 90 : 0))
-                    Text(Highlight.attributed((name == nil ? "" : Fmt.sender(newest) + "　") + (newest.subject.isEmpty ? "（無主旨）" : newest.subject), terms))
+                    Text(Highlight.attributed((name == nil ? "" : Fmt.sender(newest) + "　") + (newest.subject.isEmpty ? L("（無主旨）", "(No Subject)") : newest.subject), terms))
                         .font(.system(size: 13))
                         .lineLimit(1)
                     Spacer(minLength: 6)
@@ -674,7 +674,7 @@ private struct GroupRow: View {
         .background(hovering ? Theme.fill : .clear, in: RoundedRectangle(cornerRadius: Theme.radius))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .help(open ? "收起" : "展開這 \(hits.count) 封")
+        .help(open ? L("收起", "Collapse") : L("展開這 \(hits.count) 封", "Expand \(hits.count) messages"))
         .onTapGesture(perform: toggle)
     }
 }
@@ -686,7 +686,7 @@ private struct MarkAllRead: View {
 
     var body: some View {
         Button(action: action) {
-            Text("全部已讀")
+            Text(L("全部已讀", "Mark All Read"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 8)
@@ -697,7 +697,7 @@ private struct MarkAllRead: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .pointerStyle(.link)
-        .help("這 \(count) 封都標為已讀")
+        .help(L("這 \(count) 封都標為已讀", count == 1 ? "Mark this message as read" : "Mark these \(count) messages as read"))
     }
 }
 
@@ -707,9 +707,9 @@ private struct MatchMark: View {
 
     var body: some View {
         let (symbol, help): (String, String) = switch match {
-        case .both: ("circle.lefthalf.filled", "語意＋關鍵字")
-        case .semantic: ("circle.fill", "語意")
-        case .keyword: ("circle", "關鍵字")
+        case .both: ("circle.lefthalf.filled", L("語意＋關鍵字", "Semantic + keyword"))
+        case .semantic: ("circle.fill", L("語意", "Semantic"))
+        case .keyword: ("circle", L("關鍵字", "Keyword"))
         }
         Image(systemName: symbol)
             .font(.system(size: 8))

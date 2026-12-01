@@ -49,8 +49,10 @@ private struct AgentButton: View {
     let backend: AgentBackend
     let action: () -> Void
     @State private var hovering = false
+    @AppStorage(AppLanguage.key) private var language = AppLanguage.system
 
     var body: some View {
+        let _ = language
         Button(action: action) {
             BrandLogo(backend: backend, size: 20)
                 .foregroundStyle(Theme.paper)
@@ -61,7 +63,7 @@ private struct AgentButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("助理 · \(backend.title)（⌘J）")
+        .help(L("助理 · \(backend.title)（⌘J）", "Assistant · \(backend.title) (⌘J)"))
     }
 }
 
@@ -75,12 +77,14 @@ struct AgentPanel: View {
     /// Includes marked (composing) text, unlike `draft`.
     @State private var composerEmpty = true
     @State private var showingHistory = false
+    @AppStorage(AppLanguage.key) private var language = AppLanguage.system
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            // Child views keep their inputs when the language changes, so they are rebuilt; the composer keeps its text.
+            header.id(language)
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            if model.isEmpty { suggestions } else { transcript }
+            Group { if model.isEmpty { suggestions } else { transcript } }.id(language)
             composer
         }
         .frame(width: AgentDrawer.panelWidth)
@@ -106,11 +110,11 @@ struct AgentPanel: View {
     private var header: some View {
         HStack(spacing: 4) {
             BackendPicker(model: model).padding(.trailing, 6)
-            IconButton(symbol: "square.and.pencil", help: "新對話") { model.newConversation() }
+            IconButton(symbol: "square.and.pencil", help: L("新對話", "New Conversation")) { model.newConversation() }
                 .disabled(model.isEmpty)
             history
             Spacer()
-            IconButton(symbol: "xmark", help: "關閉（⌘J）", action: close)
+            IconButton(symbol: "xmark", help: L("關閉（⌘J）", "Close (⌘J)"), action: close)
                 .keyboardShortcut("j", modifiers: .command)
         }
         .padding(.leading, 18)
@@ -120,7 +124,7 @@ struct AgentPanel: View {
     }
 
     private var history: some View {
-        IconButton(symbol: "clock.arrow.circlepath", help: "過去的對話", active: showingHistory) { showingHistory.toggle() }
+        IconButton(symbol: "clock.arrow.circlepath", help: L("過去的對話", "Past Conversations"), active: showingHistory) { showingHistory.toggle() }
             .disabled(model.conversations.isEmpty)
             .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
                 ScrollView {
@@ -144,8 +148,10 @@ struct AgentPanel: View {
     }
 
     private var suggestions: some View {
-        let prompts = ["整理今天的待辦", "找出可能的垃圾郵件", "還沒回的信", "我寄出去還沒人回的", "很少讀的電子報"]
-            + (hasMessage ? ["摘要目前這封信"] : [])
+        let prompts = [L("整理今天的待辦", "Sort out today's to-dos"), L("找出可能的垃圾郵件", "Find likely junk mail"),
+                       L("還沒回的信", "Mail I haven't answered"), L("我寄出去還沒人回的", "Sent mail still awaiting a reply"),
+                       L("很少讀的電子報", "Newsletters I rarely read")]
+            + (hasMessage ? [L("摘要目前這封信", "Summarize this message")] : [])
         return VStack(alignment: .leading, spacing: 8) {
             Spacer()
             ForEach(prompts, id: \.self) { prompt in
@@ -207,13 +213,13 @@ struct AgentPanel: View {
                 .frame(height: min(max(composerHeight, 20), 140))
                 .overlay(alignment: .topLeading) {
                     if composerEmpty {
-                        Text("問問你的信件").font(.system(size: 13)).foregroundStyle(Theme.faint).allowsHitTesting(false)
+                        Text(L("問問你的信件", "Ask about your mail")).font(.system(size: 13)).foregroundStyle(Theme.faint).allowsHitTesting(false)
                     }
                 }
             if model.running {
-                IconButton(symbol: "stop.fill", help: "停止") { model.cancel() }
+                IconButton(symbol: "stop.fill", help: L("停止", "Stop")) { model.cancel() }
             } else {
-                IconButton(symbol: "arrow.up", help: "送出（Enter）") { send() }
+                IconButton(symbol: "arrow.up", help: L("送出（Enter）", "Send (Return)")) { send() }
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -341,12 +347,14 @@ private struct ProposalCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(AgentText.label(proposal.action)).font(.system(size: 13, weight: .semibold))
                 Text(pending && proposal.checked.count != proposal.ids.count
-                     ? "\(Fmt.count(proposal.checked.count)) / \(Fmt.count(proposal.ids.count)) 封"
-                     : "\(Fmt.count(proposal.ids.count)) 封")
+                     ? L("\(Fmt.count(proposal.checked.count)) / \(Fmt.count(proposal.ids.count)) 封",
+                         "\(Fmt.count(proposal.checked.count)) of \(Fmt.count(proposal.ids.count))")
+                     : L("\(Fmt.count(proposal.ids.count)) 封",
+                         proposal.ids.count == 1 ? "1 message" : "\(Fmt.count(proposal.ids.count)) messages"))
                     .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.muted)
                 Spacer()
                 if pending, expanded {
-                    Button(proposal.checked.count == proposal.ids.count ? "全不選" : "全選") { model.toggleAll(itemID) }
+                    Button(proposal.checked.count == proposal.ids.count ? L("全不選", "Deselect All") : L("全選", "Select All")) { model.toggleAll(itemID) }
                         .buttonStyle(.plain)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.muted)
@@ -359,7 +367,7 @@ private struct ProposalCard: View {
                 expanded.toggle()
             } label: {
                 HStack(spacing: 4) {
-                    Text(expanded ? "收合" : "顯示信件")
+                    Text(expanded ? L("收合", "Hide Messages") : L("顯示信件", "Show Messages"))
                     Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
                 .font(.system(size: 12, weight: .medium))
@@ -391,7 +399,7 @@ private struct ProposalCard: View {
                     }
                     MailRow(id: id, model: model, openMessage: openMessage) {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(model.refs[id].map { "\($0.sender)　\($0.subject.isEmpty ? "（無主旨）" : $0.subject)" } ?? "#\(id)")
+                            Text(model.refs[id].map { "\($0.sender)　\($0.subject.isEmpty ? L("（無主旨）", "(No Subject)") : $0.subject)" } ?? "#\(id)")
                                 .font(.system(size: 12))
                                 .lineLimit(1)
                             if let note = proposal.notes?[id] {
@@ -403,7 +411,8 @@ private struct ProposalCard: View {
                 }
             }
             if proposal.ids.count > Self.shown {
-                Text("另外 \(Fmt.count(proposal.ids.count - Self.shown)) 封").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(L("另外 \(Fmt.count(proposal.ids.count - Self.shown)) 封",
+                     proposal.ids.count - Self.shown == 1 ? "1 more" : "\(Fmt.count(proposal.ids.count - Self.shown)) more")).font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
         }
     }
@@ -412,20 +421,23 @@ private struct ProposalCard: View {
         switch proposal.state {
         case .pending:
             HStack(spacing: 8) {
-                Button(proposal.checked.count == proposal.ids.count ? "確認" : "確認 \(Fmt.count(proposal.checked.count)) 封") {
+                Button(proposal.checked.count == proposal.ids.count ? L("確認", "Confirm")
+                       : L("確認 \(Fmt.count(proposal.checked.count)) 封",
+                           proposal.checked.count == 1 ? "Confirm 1 Message" : "Confirm \(Fmt.count(proposal.checked.count)) Messages")) {
                     model.confirm(itemID)
                 }
                 .buttonStyle(InkButtonStyle())
                 .disabled(proposal.checked.isEmpty)
-                Button("取消") { model.dismiss(itemID) }.buttonStyle(LineButtonStyle())
+                Button(L("取消", "Cancel")) { model.dismiss(itemID) }.buttonStyle(LineButtonStyle())
             }
         case .running:
             ProgressView().controlSize(.small)
         case .done(let succeeded, let failed):
-            Text("完成 \(Fmt.count(succeeded)) 封 · 失敗 \(Fmt.count(failed)) 封")
+            Text(L("完成 \(Fmt.count(succeeded)) 封 · 失敗 \(Fmt.count(failed)) 封",
+                   "\(Fmt.count(succeeded)) done · \(Fmt.count(failed)) failed"))
                 .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.muted)
         case .cancelled:
-            Text("已取消").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Text(L("已取消", "Cancelled")).font(.system(size: 12)).foregroundStyle(Theme.muted)
         case .failed(let message):
             Text(message).font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled)
         }
@@ -441,11 +453,13 @@ private struct FoldRuleCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(proposal.remove ? "移除未讀分組" : "未讀分組").font(.system(size: 13, weight: .semibold))
-                Text(proposal.rule.name).font(.system(size: 13))
+                Text(proposal.remove ? L("移除未讀分組", "Remove Unread Group") : L("未讀分組", "Unread Group")).font(.system(size: 13, weight: .semibold))
+                Text(proposal.byCompany != nil ? L("同一家公司的通知", "Notices from one company") : proposal.rule.name)
+                    .font(.system(size: 13))
                 Spacer()
                 if !proposal.remove, proposal.byCompany == nil {
-                    Text("目前 \(Fmt.count(model.unreadMatching(proposal.rule))) 封")
+                    Text(L("目前 \(Fmt.count(model.unreadMatching(proposal.rule))) 封",
+                           model.unreadMatching(proposal.rule) == 1 ? "1 now" : "\(Fmt.count(model.unreadMatching(proposal.rule))) now"))
                         .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.muted)
                 }
             }
@@ -453,7 +467,9 @@ private struct FoldRuleCard: View {
                 Text(proposal.reason).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
             }
             if let on = proposal.byCompany {
-                Text(on ? "開啟：同一天、同一家公司自動寄來的信不論主旨收成一列" : "關閉：只收主旨相同的")
+                Text(on ? L("開啟：同一天、同一家公司自動寄來的信不論主旨收成一列",
+                          "On: automated mail from one company on one day folds into one row, whatever the subject")
+                        : L("關閉：只收主旨相同的", "Off: only mail with the same subject folds"))
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else if !proposal.remove {
@@ -463,13 +479,13 @@ private struct FoldRuleCard: View {
             switch proposal.state {
             case .pending:
                 HStack(spacing: 8) {
-                    Button(proposal.remove ? "移除" : "套用") { model.applyFoldRule(itemID, true) }.buttonStyle(InkButtonStyle())
-                    Button("取消") { model.applyFoldRule(itemID, false) }.buttonStyle(LineButtonStyle())
+                    Button(proposal.remove ? L("移除", "Remove") : L("套用", "Apply")) { model.applyFoldRule(itemID, true) }.buttonStyle(InkButtonStyle())
+                    Button(L("取消", "Cancel")) { model.applyFoldRule(itemID, false) }.buttonStyle(LineButtonStyle())
                 }
             case .applied:
-                Text(proposal.remove ? "已移除" : "已套用").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(proposal.remove ? L("已移除", "Removed") : L("已套用", "Applied")).font(.system(size: 12)).foregroundStyle(Theme.muted)
             case .cancelled:
-                Text("已取消").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(L("已取消", "Cancelled")).font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
         }
         .padding(12)
@@ -486,11 +502,11 @@ private struct CategoryCard: View {
 
     private var title: String {
         switch proposal.change {
-        case .add: "新增分類"
-        case .edit: "修改分類"
-        case .hide: "隱藏分類"
-        case .show: "顯示分類"
-        case .remove: "刪除分類"
+        case .add: L("新增分類", "Add Category")
+        case .edit: L("修改分類", "Edit Category")
+        case .hide: L("隱藏分類", "Hide Category")
+        case .show: L("顯示分類", "Show Category")
+        case .remove: L("刪除分類", "Delete Category")
         }
     }
 
@@ -498,7 +514,7 @@ private struct CategoryCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(title).font(.system(size: 13, weight: .semibold))
-                Text(proposal.rename.map { "\(proposal.name) → \($0)" } ?? proposal.name).font(.system(size: 13))
+                Text(proposal.rename.map { "\(model.categoryDisplayName(proposal.name)) → \($0)" } ?? model.categoryDisplayName(proposal.name)).font(.system(size: 13))
             }
             if !proposal.reason.isEmpty {
                 Text(proposal.reason).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
@@ -510,16 +526,16 @@ private struct CategoryCard: View {
             switch proposal.state {
             case .pending:
                 HStack(spacing: 8) {
-                    Button("套用") { model.applyCategory(itemID, true) }.buttonStyle(InkButtonStyle())
-                    Button("取消") { model.applyCategory(itemID, false) }.buttonStyle(LineButtonStyle())
+                    Button(L("套用", "Apply")) { model.applyCategory(itemID, true) }.buttonStyle(InkButtonStyle())
+                    Button(L("取消", "Cancel")) { model.applyCategory(itemID, false) }.buttonStyle(LineButtonStyle())
                 }
                 if proposal.description != nil {
-                    Text("套用後所有信會重新分類一次").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    Text(L("套用後所有信會重新分類一次", "Applying recategorizes all mail")).font(.system(size: 11)).foregroundStyle(Theme.muted)
                 }
             case .applied:
-                Text("已套用").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(L("已套用", "Applied")).font(.system(size: 12)).foregroundStyle(Theme.muted)
             case .cancelled:
-                Text("已取消").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(L("已取消", "Cancelled")).font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
         }
         .padding(12)
@@ -564,27 +580,27 @@ private struct MailRow<Label: View>: View {
         .contentShape(Rectangle())
         .onTapGesture { openMessage(id) }
         .onHover { hovering = $0 }
-        .help("開啟這封信")
+        .help(L("開啟這封信", "Open Message"))
         .padding(.horizontal, -6)
     }
 
     private var actions: some View {
         let flagged = model.refs[id]?.isFlagged ?? false
         return HStack(spacing: 0) {
-            SmallAction(symbol: "archivebox", help: "封存") { model.act(.archive, on: id) }
-            SmallAction(symbol: "trash", help: "移到垃圾桶") { model.act(.trash, on: id) }
-            SmallAction(symbol: flagged ? "flag.fill" : "flag", help: flagged ? "移除旗標" : "加旗標") {
+            SmallAction(symbol: "archivebox", help: L("封存", "Archive")) { model.act(.archive, on: id) }
+            SmallAction(symbol: "trash", help: L("移到垃圾桶", "Move to Trash")) { model.act(.trash, on: id) }
+            SmallAction(symbol: flagged ? "flag.fill" : "flag", help: flagged ? L("移除旗標", "Unflag") : L("加旗標", "Flag")) {
                 model.act(flagged ? .unflag : .flag, on: id)
             }
-            SmallAction(symbol: "arrowshape.turn.up.left", help: "回覆") { model.reply(to: id) }
+            SmallAction(symbol: "arrowshape.turn.up.left", help: L("回覆", "Reply")) { model.reply(to: id) }
         }
     }
 
     static func done(_ action: MailAction) -> String {
         switch action {
-        case .archive: "已封存"
-        case .junk: "已標為垃圾郵件"
-        default: "已移到垃圾桶"
+        case .archive: L("已封存", "Archived")
+        case .junk: L("已標為垃圾郵件", "Marked as Junk")
+        default: L("已移到垃圾桶", "Moved to Trash")
         }
     }
 }
@@ -628,9 +644,9 @@ private struct DraftCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(draft.replyAll ? "全部回覆草稿" : "回覆草稿").font(.system(size: 13, weight: .semibold))
+            Text(draft.replyAll ? L("全部回覆草稿", "Reply All Draft") : L("回覆草稿", "Reply Draft")).font(.system(size: 13, weight: .semibold))
             MailRow(id: draft.id, model: model, openMessage: openMessage) {
-                Text(model.refs[draft.id].map { "給 \($0.sender)　Re: \($0.subject)" } ?? "#\(draft.id)")
+                Text(model.refs[draft.id].map { L("給 \($0.sender)　Re: \($0.subject)", "To \($0.sender)  Re: \($0.subject)") } ?? "#\(draft.id)")
                     .font(.system(size: 12))
                     .lineLimit(1)
             }
@@ -658,18 +674,18 @@ private struct DraftCard: View {
                     Text(message).font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled)
                 }
                 HStack(spacing: 8) {
-                    Button(draft.state == .opened ? "再次在 Mail 開啟" : "在 Mail 開啟") { model.openDraft(itemID) }
+                    Button(draft.state == .opened ? L("再次在 Mail 開啟", "Open in Mail Again") : L("在 Mail 開啟", "Open in Mail")) { model.openDraft(itemID) }
                         .buttonStyle(InkButtonStyle())
                         .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if draft.state != .opened {
-                        Button("取消") { model.cancelDraft(itemID) }.buttonStyle(LineButtonStyle())
+                        Button(L("取消", "Cancel")) { model.cancelDraft(itemID) }.buttonStyle(LineButtonStyle())
                     }
                 }
             }
         case .opening:
             ProgressView().controlSize(.small)
         case .cancelled:
-            Text("已取消").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Text(L("已取消", "Cancelled")).font(.system(size: 12)).foregroundStyle(Theme.muted)
         }
     }
 }
@@ -712,7 +728,7 @@ private struct HistoryRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
-            SmallAction(symbol: "trash", help: "刪除這段對話", action: delete)
+            SmallAction(symbol: "trash", help: L("刪除這段對話", "Delete Conversation"), action: delete)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -793,15 +809,15 @@ enum AgentText {
 
     static func label(_ action: MailAction) -> String {
         switch action {
-        case .trash: "移到垃圾桶"
-        case .archive: "封存"
-        case .markRead: "標為已讀"
-        case .markUnread: "標為未讀"
-        case .flag: "加旗標"
-        case .unflag: "移除旗標"
-        case .restore: "還原"
-        case .junk: "標為垃圾郵件"
-        case .deletePermanently: "永久刪除"
+        case .trash: L("移到垃圾桶", "Move to Trash")
+        case .archive: L("封存", "Archive")
+        case .markRead: L("標為已讀", "Mark as Read")
+        case .markUnread: L("標為未讀", "Mark as Unread")
+        case .flag: L("加旗標", "Flag")
+        case .unflag: L("移除旗標", "Unflag")
+        case .restore: L("還原", "Restore")
+        case .junk: L("標為垃圾郵件", "Mark as Junk")
+        case .deletePermanently: L("永久刪除", "Delete Permanently")
         }
     }
 
@@ -839,7 +855,7 @@ enum AgentText {
 
     private static func chip(_ id: Int64, _ refs: [Int64: MailRef]) -> String {
         guard let ref = refs[id] else { return "#\(id)" }
-        let subject = ref.subject.isEmpty ? "（無主旨）" : ref.subject
+        let subject = ref.subject.isEmpty ? L("（無主旨）", "(No Subject)") : ref.subject
         let full = ref.sender.isEmpty ? subject : "\(ref.sender) · \(subject)"
         return full.count > 48 ? String(full.prefix(47)) + "…" : full
     }

@@ -31,7 +31,7 @@ Search all your Apple Mail by meaning, on your Mac.
 
 ## Install
 
-Download the `.dmg` from [Releases](https://github.com/t42ji2ji/mailsift/releases/latest) and drag MailSift into Applications. Requires macOS 15+ on Apple Silicon, and Apple Mail set up with your accounts.
+Download the `.dmg` from [Releases](https://github.com/t42ji2ji/mailsift/releases/latest) and drag MailSift into Applications. Requires macOS 15+ on Apple Silicon, and Apple Mail set up with your accounts. The interface is in English or Traditional Chinese and follows macOS; switch it in Settings.
 
 MailSift reads Mail's data on disk, so it asks for **Full Disk Access** (System Settings › Privacy & Security). That is also why it's not on the App Store. Actions such as archive or trash are carried out by Mail, so macOS asks once to let MailSift control Mail. The first index downloads the search model (about 570 MB).
 

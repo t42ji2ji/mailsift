@@ -20,9 +20,9 @@ struct FoldRule: Codable, Identifiable, Equatable {
 
     /// One line for settings and the agent's context: who and what it matches.
     var summary: String {
-        [senders.isEmpty ? nil : "寄件者含 " + senders.joined(separator: "、"),
-         subjects.isEmpty ? nil : "主旨含 " + subjects.joined(separator: "、")]
-            .compactMap { $0 }.joined(separator: "，")
+        [senders.isEmpty ? nil : L("寄件者含 " + senders.joined(separator: "、"), "Sender contains " + senders.joined(separator: ", ")),
+         subjects.isEmpty ? nil : L("主旨含 " + subjects.joined(separator: "、"), "Subject contains " + subjects.joined(separator: ", "))]
+            .compactMap { $0 }.joined(separator: L("，", "; "))
     }
 
     static let key = "foldRules"

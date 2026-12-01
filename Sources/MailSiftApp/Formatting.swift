@@ -23,7 +23,7 @@ enum Fmt {
         if cal.isDateInToday(d) {
             f.dateFormat = "HH:mm"
         } else if cal.isDateInYesterday(d) {
-            return "昨天"
+            return L("昨天", "Yesterday")
         } else if cal.component(.year, from: d) == cal.component(.year, from: .now) {
             f.dateFormat = "M/d"
         } else {
@@ -38,21 +38,21 @@ enum Fmt {
 
     static func phase(_ p: IndexStatus.Phase) -> String {
         switch p {
-        case .idle: "閒置"
-        case .syncing: "同步中"
-        case .embedding: "建立語意索引中"
-        case .done: "完成"
-        case .failed: "失敗"
+        case .idle: L("閒置", "Idle")
+        case .syncing: L("同步中", "Syncing")
+        case .embedding: L("建立語意索引中", "Building semantic index")
+        case .done: L("完成", "Done")
+        case .failed: L("失敗", "Failed")
         }
     }
 
     static func model(_ m: AppModel.ModelState) -> String {
         switch m {
-        case .notLoaded: "未載入"
+        case .notLoaded: L("未載入", "Not loaded")
         case .loading(let file, let bytes):
-            file.isEmpty ? "載入中" : "載入中 \(file) \(bytes > 0 ? Fmt.bytes(bytes) : "")"
-        case .loaded: "已載入"
-        case .failed(let e): "載入失敗：\(e)"
+            file.isEmpty ? L("載入中", "Loading") : L("載入中 \(file) \(bytes > 0 ? Fmt.bytes(bytes) : "")", "Loading \(file) \(bytes > 0 ? Fmt.bytes(bytes) : "")")
+        case .loaded: L("已載入", "Loaded")
+        case .failed(let e): L("載入失敗：\(e)", "Failed to load: \(e)")
         }
     }
 }

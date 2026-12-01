@@ -257,7 +257,7 @@ final class AgentModel {
     /// Opens the drawer with a reply-draft request for `id` in the composer, not yet sent.
     func requestDraft(_ id: Int64) {
         isOpen = true
-        prefill = "幫我擬 [[\(id)]] 的回覆"
+        prefill = L("幫我擬 [[\(id)]] 的回覆", "Draft a reply to [[\(id)]]")
     }
 
     /// Starts an empty conversation; the current one stays in the history.
@@ -312,8 +312,10 @@ final class AgentModel {
 
     static func missing(_ backend: AgentBackend) -> String {
         switch backend {
-        case .claude: "找不到 Claude Code。安裝並登入（在終端機執行 claude）後再試。"
-        case .codex: "找不到 Codex CLI。安裝 Codex 或 ChatGPT app 並登入後再試。"
+        case .claude: L("找不到 Claude Code。安裝並登入（在終端機執行 claude）後再試。",
+                        "Claude Code not found. Install it and sign in (run claude in Terminal), then try again.")
+        case .codex: L("找不到 Codex CLI。安裝 Codex 或 ChatGPT app 並登入後再試。",
+                       "Codex CLI not found. Install Codex or the ChatGPT app and sign in, then try again.")
         }
     }
 
@@ -417,7 +419,8 @@ final class AgentModel {
         do {
             try p.run()
         } catch {
-            append(.error("無法啟動 \(backend.title)：\(error.localizedDescription)"))
+            append(.error(L("無法啟動 \(backend.title)：\(error.localizedDescription)",
+                           "Couldn't start \(backend.title): \(error.localizedDescription)")))
             finishTurn()
             return
         }
@@ -462,7 +465,7 @@ final class AgentModel {
         process = nil
         if !sawResult || silentError != nil {
             let line = stderr.split(separator: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            append(.error(line.map { String($0.prefix(300)) } ?? silentError ?? "\(backend.title) 已結束（代碼 \(status)）"))
+            append(.error(line.map { String($0.prefix(300)) } ?? silentError ?? L("\(backend.title) 已結束（代碼 \(status)）", "\(backend.title) exited (code \(status))")))
         }
         finishTurn()
     }
@@ -486,7 +489,7 @@ final class AgentModel {
         switch event {
         case .initialized(let session, let mcp):
             sessionID = session
-            if let mcp { append(.error("MailSift 工具無法連線（\(mcp)）")) }
+            if let mcp { append(.error(L("MailSift 工具無法連線（\(mcp)）", "Couldn't connect to MailSift tools (\(mcp))"))) }
 
         case .textDelta(let message, let index, let text):
             streamed.insert(message)
@@ -564,7 +567,8 @@ final class AgentModel {
         }
         if name == "propose_category" {
             guard let catName = input["name"] as? String, !catName.isEmpty else { return }
-            let existing = search.categories.first { $0.name == catName }
+            // An English name the assistant read off the screen still finds the built-in; the stored name is kept.
+            let existing = search.categories.first { $0.name == catName || $0.displayName == catName }
             let description = (input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let rename = (input["rename"] as? String).flatMap { $0.isEmpty || $0 == catName ? nil : $0 }
             let change: AgentCategory.Change
@@ -581,7 +585,7 @@ final class AgentModel {
                 guard let hidden = input["hidden"] as? Bool, hidden != c.hidden else { return }
                 change = hidden ? .hide : .show
             }
-            append(.category(AgentCategory(name: catName, change: change, description: change == .edit || change == .add ? description : nil,
+            append(.category(AgentCategory(name: existing?.name ?? catName, change: change, description: change == .edit || change == .add ? description : nil,
                                            rename: change == .edit ? rename : nil, reason: input["reason"] as? String ?? "")),
                    key: use.id)
             return
@@ -609,17 +613,20 @@ final class AgentModel {
 
     static func activity(_ tool: String, _ input: [String: Any], refs: [Int64: MailRef]) -> String {
         switch tool {
-        case "search_mail": return "搜尋「\(input["query"] as? String ?? "")」"
+        case "search_mail":
+            let query = input["query"] as? String ?? ""
+            return L("搜尋「\(query)」", "Searching “\(query)”")
         case "list_recent":
-            let range = [(input["after"] as? String).map { "\($0) 起" }, (input["before"] as? String).map { "\($0) 前" }]
-                .compactMap { $0 }.joined(separator: "、")
-            return range.isEmpty ? "列出最近的信" : "列出最近的信（\(range)）"
+            let range = [(input["after"] as? String).map { L("\($0) 起", "from \($0)") },
+                         (input["before"] as? String).map { L("\($0) 前", "before \($0)") }]
+                .compactMap { $0 }.joined(separator: L("、", ", "))
+            return range.isEmpty ? L("列出最近的信", "Listing recent mail") : L("列出最近的信（\(range)）", "Listing recent mail (\(range))")
         case "read_mail", "read_thread":
             let id = (input["id"] as? NSNumber)?.int64Value ?? 0
-            return (tool == "read_thread" ? "讀取對話串 " : "讀取 ")
-                + (refs[id].map { $0.subject.isEmpty ? $0.sender : $0.subject } ?? "#\(id)")
-        case "list_senders": return "統計寄件者"
-        case "index_status": return "查看索引狀態"
+            let what = refs[id].map { $0.subject.isEmpty ? $0.sender : $0.subject } ?? "#\(id)"
+            return tool == "read_thread" ? L("讀取對話串 \(what)", "Reading thread \(what)") : L("讀取 \(what)", "Reading \(what)")
+        case "list_senders": return L("統計寄件者", "Counting senders")
+        case "index_status": return L("查看索引狀態", "Checking index status")
         default: return tool
         }
     }
@@ -673,6 +680,9 @@ final class AgentModel {
             outcomes.append("User declined \(proposal.action.rawValue) on \(proposal.ids.count) messages.")
         }
     }
+
+    /// A category's name as shown: built-ins in the interface language.
+    func categoryDisplayName(_ name: String) -> String { search.categories.first { $0.name == name }?.displayName ?? name }
 
     /// Unread messages loaded now that a rule would gather.
     func unreadMatching(_ rule: FoldRule) -> Int { search.unread.filter { rule.matches($0.meta) }.count }
@@ -840,7 +850,7 @@ final class AgentModel {
         let zone = String(format: "%@ (UTC%@%02d:%02d)", tz.identifier, offset < 0 ? "-" : "+", abs(offset) / 60, abs(offset) % 60)
         var lines = [
             "You are the mail assistant inside MailSift, a macOS app that searches the user's Apple Mail.",
-            "Answer in the user's language; default to Traditional Chinese (Taiwan). Be concise.",
+            "Answer in the user's language; default to \(AppLanguage.english ? "English" : "Traditional Chinese (Taiwan)"). Be concise.",
             "Now: \(Fmt.date.string(from: now)) \(weekday.string(from: now)), \(zone).",
             "",
             "Tools:",

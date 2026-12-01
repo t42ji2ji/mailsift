@@ -7,17 +7,27 @@ struct SettingsView: View {
     let app: AppModel
     let search: SearchModel
     @AppStorage(loadRemoteKey) private var loadRemote = true
+    @AppStorage(AppLanguage.key) private var language = AppLanguage.system
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 36) {
-                Text("設定").font(.system(size: 26, weight: .semibold)).tracking(-0.4)
+                Text(L("設定", "Settings")).font(.system(size: 26, weight: .semibold)).tracking(-0.4)
                 VStack(alignment: .leading, spacing: 14) {
-                    Eyebrow("郵件內容")
+                    Eyebrow(L("語言", "Language"))
+                    Picker(L("介面語言", "Interface language"), selection: $language) {
+                        ForEach(AppLanguage.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    Eyebrow(L("郵件內容", "Message Content"))
                     Toggle(isOn: $loadRemote) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("自動載入遠端內容").font(.system(size: 13, weight: .medium))
-                            Text("郵件裡的圖片、樣式和字型直接從寄件方的伺服器載入，對方會看到你的 IP 和讀信時間。關閉後，每封信可以用工具列的圖片按鈕個別載入。")
+                            Text(L("自動載入遠端內容", "Load remote content automatically")).font(.system(size: 13, weight: .medium))
+                            Text(L("郵件裡的圖片、樣式和字型直接從寄件方的伺服器載入，對方會看到你的 IP 和讀信時間。關閉後，每封信可以用工具列的圖片按鈕個別載入。", "Images, styles and fonts in messages load straight from the sender’s servers, which lets the sender see your IP address and when you read. When this is off, you can load them for one message at a time with the image button in the toolbar."))
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -28,8 +38,8 @@ struct SettingsView: View {
                 CategorySettings(search: search)
                 FoldRuleSettings(search: search)
                 VStack(alignment: .leading, spacing: 14) {
-                    Eyebrow("帳號")
-                    Text("MailSift 讀的是 Apple Mail 裡的帳號。在系統設定的「網際網路帳號」加入帳號並開啟「郵件」，下一次同步就會出現。")
+                    Eyebrow(L("帳號", "Accounts"))
+                    Text(L("MailSift 讀的是 Apple Mail 裡的帳號。在系統設定的「網際網路帳號」加入帳號並開啟「郵件」，下一次同步就會出現。", "MailSift reads the accounts in Apple Mail. Add an account under Internet Accounts in System Settings and turn on Mail; it appears after the next sync."))
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -39,7 +49,7 @@ struct SettingsView: View {
                             ForEach(search.syncingAccounts, id: \.self) { AccountRow(account: $0, syncing: true) }
                         }
                     }
-                    Button("新增郵件帳號…") {
+                    Button(L("新增郵件帳號…", "Add Mail Account…")) {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!)
                     }
                     .buttonStyle(LineButtonStyle())
@@ -71,10 +81,10 @@ private struct AccountRow: View {
             }
             Text(account).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
-            if syncing { Text("同步中").font(.system(size: 11)).foregroundStyle(Theme.faint) }
+            if syncing { Text(L("同步中", "Syncing")).font(.system(size: 11)).foregroundStyle(Theme.faint) }
         }
         .frame(height: 30)
-        .help(syncing ? "\(account)：Apple Mail 還在下載這個帳號的信，下載好就會出現" : account)
+        .help(syncing ? L("\(account)：Apple Mail 還在下載這個帳號的信，下載好就會出現", "\(account): Apple Mail is still downloading this account’s mail; it appears once the download finishes") : account)
     }
 }
 
@@ -91,8 +101,8 @@ private struct CategorySettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow("分類")
-            Text("拖曳調整順序。隱藏只是不顯示標籤；新增或修改描述後，所有信會重新分類一次。")
+            Eyebrow(L("分類", "Categories"))
+            Text(L("拖曳調整順序。隱藏只是不顯示標籤；新增或修改描述後，所有信會重新分類一次。", "Drag to reorder. Hiding only hides the label; adding a category or changing a description sorts all mail again."))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -109,7 +119,7 @@ private struct CategorySettings: View {
             .frame(height: CGFloat(items.count) * Self.rowHeight)
             .hairlineBorder()
             if formOpen { form } else {
-                Button("新增分類") { open(nil) }.buttonStyle(LineButtonStyle())
+                Button(L("新增分類", "Add Category")) { open(nil) }.buttonStyle(LineButtonStyle())
             }
         }
         .onAppear { items = search.library?.categories() ?? search.categories }
@@ -118,16 +128,16 @@ private struct CategorySettings: View {
     private func row(_ c: MailCategory) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal").font(.system(size: 11)).foregroundStyle(Theme.faint)
-            Text(c.name).font(.system(size: 13, weight: .medium)).foregroundStyle(c.hidden ? Theme.faint : Theme.ink)
+            Text(c.displayName).font(.system(size: 13, weight: .medium)).foregroundStyle(c.hidden ? Theme.faint : Theme.ink)
             if !c.isBuiltIn {
                 Text(c.description).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
             if !c.isBuiltIn {
-                IconButton(symbol: "pencil", help: "編輯") { open(c) }
-                IconButton(symbol: "trash", help: "刪除") { update { $0.removeAll { $0.id == c.id } } }
+                IconButton(symbol: "pencil", help: L("編輯", "Edit")) { open(c) }
+                IconButton(symbol: "trash", help: L("刪除", "Delete")) { update { $0.removeAll { $0.id == c.id } } }
             }
-            IconButton(symbol: c.hidden ? "eye.slash" : "eye", help: c.hidden ? "顯示標籤" : "隱藏標籤") {
+            IconButton(symbol: c.hidden ? "eye.slash" : "eye", help: c.hidden ? L("顯示標籤", "Show Label") : L("隱藏標籤", "Hide Label")) {
                 update { list in
                     if let i = list.firstIndex(where: { $0.id == c.id }) { list[i].hidden.toggle() }
                 }
@@ -138,22 +148,22 @@ private struct CategorySettings: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
-            field("名稱") {
-                TextField("", text: $name, prompt: Text("例如：學校"))
+            field(L("名稱", "Name")) {
+                TextField("", text: $name, prompt: Text(L("例如：學校", "e.g. School")))
             }
-            field("描述") {
-                TextField("", text: $detail, prompt: Text("例如：學校課程、作業繳交、期中考、教授與助教公告、選課 course, assignment, exam"), axis: .vertical)
+            field(L("描述", "Description")) {
+                TextField("", text: $detail, prompt: Text(L("例如：學校課程、作業繳交、期中考、教授與助教公告、選課 course, assignment, exam", "e.g. course, assignment, exam, syllabus, professor and TA announcements, enrollment")), axis: .vertical)
                     .lineLimit(3...6)
             }
-            Text("寫這類信裡真的會出現的字：常見主旨、寄件單位、服務名稱，中英文都放。具體的詞比多更重要，別寫到其他分類也會出現的字，例如「通知」「更新」。")
+            Text(L("寫這類信裡真的會出現的字：常見主旨、寄件單位、服務名稱，中英文都放。具體的詞比多更重要，別寫到其他分類也會出現的字，例如「通知」「更新」。", "Write words that really appear in this kind of mail: common subjects, senders, service names, in every language your mail uses. Specific words matter more than many; avoid words other categories share, like “notice” or “update”."))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button(editing == nil ? "新增" : "儲存") { save() }
+                Button(editing == nil ? L("新增", "Add") : L("儲存", "Save")) { save() }
                     .buttonStyle(InkButtonStyle())
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || detail.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("取消") { formOpen = false }.buttonStyle(LineButtonStyle())
+                Button(L("取消", "Cancel")) { formOpen = false }.buttonStyle(LineButtonStyle())
             }
         }
         .padding(16)
@@ -206,15 +216,15 @@ private struct FoldRuleSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow("未讀分組")
-            Text("符合規則的未讀信收成一列，可以一次標為已讀。請 AI 助理整理未讀信，它會提議規則。")
+            Eyebrow(L("未讀分組", "Unread Grouping"))
+            Text(L("符合規則的未讀信收成一列，可以一次標為已讀。請 AI 助理整理未讀信，它會提議規則。", "Unread mail matching a rule folds into one row you can mark as read at once. Ask the AI assistant to tidy your unread mail and it will propose rules."))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Toggle(isOn: Binding(get: { search.foldByCompany }, set: { search.foldByCompany = $0 })) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("同一家公司的通知收成一列").font(.system(size: 13, weight: .medium))
-                    Text("同一天、同一家公司自動寄來的信不論主旨都收在一起，例如交易所的入金、買單、到帳通知。關閉後只收主旨相同的。")
+                    Text(L("同一家公司的通知收成一列", "Group notices from the same company")).font(.system(size: 13, weight: .medium))
+                    Text(L("同一天、同一家公司自動寄來的信不論主旨都收在一起，例如交易所的入金、買單、到帳通知。關閉後只收主旨相同的。", "Automated mail from one company on the same day folds together whatever the subject, like an exchange’s deposit, order and payout notices. When off, only messages with the same subject fold."))
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -228,7 +238,7 @@ private struct FoldRuleSettings: View {
                             Text(rule.name).font(.system(size: 13, weight: .medium))
                             Text(rule.summary).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                             Spacer(minLength: 8)
-                            IconButton(symbol: "trash", help: "刪除") {
+                            IconButton(symbol: "trash", help: L("刪除", "Delete")) {
                                 search.saveFoldRules(search.foldRules.filter { $0.id != rule.id })
                             }
                         }
@@ -250,23 +260,23 @@ private struct IndexSettings: View {
         let s = app.status
         let share = s.totalMessages > 0 ? Double(s.vectorIndexed) / Double(s.totalMessages) : 0
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow("索引")
+            Eyebrow(L("索引", "Index"))
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("\(Int((share * 100).rounded(.down)))%")
                     .font(.system(size: 24, weight: .semibold).monospacedDigit())
                     .tracking(-0.5)
                 Text(detail(s)).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                 Spacer(minLength: 8)
-                Button("重新同步") { app.resync() }.buttonStyle(LineButtonStyle())
+                Button(L("重新同步", "Resync")) { app.resync() }.buttonStyle(LineButtonStyle())
             }
             ThinProgress(value: share).frame(height: 3)
         }
     }
 
     private func detail(_ s: IndexStatus) -> String {
-        if case .loading = app.model { return "搜尋模型" + Fmt.model(app.model) }
+        if case .loading = app.model { return L("搜尋模型" + Fmt.model(app.model), "Search model: " + Fmt.model(app.model)) }
         if case .failed = app.model { return Fmt.model(app.model) }
-        return "\(Fmt.phase(s.phase)) · \(Fmt.count(s.vectorIndexed)) / \(Fmt.count(s.totalMessages)) 封"
+        return L("\(Fmt.phase(s.phase)) · \(Fmt.count(s.vectorIndexed)) / \(Fmt.count(s.totalMessages)) 封", "\(Fmt.phase(s.phase)) · \(Fmt.count(s.vectorIndexed)) / \(Fmt.count(s.totalMessages)) " + (s.totalMessages == 1 ? "message" : "messages"))
     }
 }
 
@@ -277,8 +287,8 @@ private struct AgentSetupSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow("連接 Claude Code · Codex")
-            Text("複製後貼進 Claude Code 或 Codex 的對話，它會自己把 MailSift 接成 MCP server，之後在任何資料夾都能用語意搜尋、讀你的信。執行它的終端機需要「完全取用磁碟」權限；MailSift 開著時搜尋最快。")
+            Eyebrow(L("連接 Claude Code · Codex", "Connect Claude Code · Codex"))
+            Text(L("複製後貼進 Claude Code 或 Codex 的對話，它會自己把 MailSift 接成 MCP server，之後在任何資料夾都能用語意搜尋、讀你的信。執行它的終端機需要「完全取用磁碟」權限；MailSift 開著時搜尋最快。", "Copy and paste into a Claude Code or Codex conversation; it adds MailSift as an MCP server itself, then can search your mail by meaning and read it from any folder. The terminal running it needs Full Disk Access; search is fastest while MailSift is open."))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -295,7 +305,7 @@ private struct AgentSetupSettings: View {
                     } label: {
                         HStack(spacing: 6) {
                             if copied == backend { Image(systemName: "checkmark") } else { BrandLogo(backend: backend, size: 13) }
-                            Text(copied == backend ? "已複製" : "複製給 \(backend.title)")
+                            Text(copied == backend ? L("已複製", "Copied") : L("複製給 \(backend.title)", "Copy for \(backend.title)"))
                         }
                     }
                     .buttonStyle(LineButtonStyle())

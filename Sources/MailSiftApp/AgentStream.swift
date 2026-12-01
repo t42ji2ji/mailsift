@@ -51,7 +51,7 @@ enum AgentStream {
             guard obj["subtype"] as? String == "init", let session = obj["session_id"] as? String else { return .ignored }
             let servers = obj["mcp_servers"] as? [[String: Any]] ?? []
             let status = servers.first { $0["name"] as? String == mcpServer }?["status"] as? String
-            return .initialized(sessionID: session, mcpFailure: status == "connected" ? nil : status ?? "未啟動")
+            return .initialized(sessionID: session, mcpFailure: status == "connected" ? nil : status ?? L("未啟動", "not started"))
 
         case "stream_event":
             guard let event = obj["event"] as? [String: Any], event["type"] as? String == "content_block_delta",

@@ -31,7 +31,7 @@
 
 ## 安裝
 
-從 [Releases](https://github.com/t42ji2ji/mailsift/releases/latest) 下載 `.dmg`，把 MailSift 拖進「應用程式」。需要 Apple Silicon、macOS 15 以上，並且 Apple Mail 已經設定好帳號。
+從 [Releases](https://github.com/t42ji2ji/mailsift/releases/latest) 下載 `.dmg`，把 MailSift 拖進「應用程式」。需要 Apple Silicon、macOS 15 以上，並且 Apple Mail 已經設定好帳號。介面有英文和繁體中文，預設跟著 macOS，可以在設定裡切換。
 
 MailSift 直接讀 Mail 存在磁碟上的資料，所以需要**完全取用磁碟**權限（系統設定 › 隱私權與安全性），也因此沒有上 App Store。封存、刪除等動作由 Mail 執行，macOS 會問一次是否允許 MailSift 控制 Mail。第一次建索引會下載搜尋模型（約 570 MB）。
 
