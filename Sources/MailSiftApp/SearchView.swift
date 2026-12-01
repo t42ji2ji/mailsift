@@ -322,7 +322,7 @@ private struct HitList: View {
         for hit in section.hits {
             let m = hit.meta
             if let rule = rules.first(where: { $0.matches(m) }) { keys[hit.id] = "rule:\(rule.id)"; continue }
-            let sender = m.senderAddress.lowercased()
+            let sender = Self.foldSender(m.senderAddress)
             guard showMatch else { keys[hit.id] = sender + "\n" + m.subject; continue }
             let subject = m.subject.replacingOccurrences(of: "[0-9][-0-9/.,:]*", with: "#", options: .regularExpression)
             let same = seen[sender, default: []].first { Self.nearlySame($0, subject) }
@@ -341,6 +341,14 @@ private struct HitList: View {
             let shown = showMatch ? group.sorted { $0.meta.date > $1.meta.date } : group
             return placed.insert(k).inserted ? .group(k, shown, name: name) : nil
         }
+    }
+
+    /// One sender for folding: a company's mail from rotating hosts (noreply@mailer1.okx.com, noreply@service3.okx.com)
+    /// counts as one.
+    private static func foldSender(_ address: String) -> String {
+        let parts = address.lowercased().split(separator: "@", maxSplits: 1)
+        guard parts.count == 2 else { return address.lowercased() }
+        return parts[0] + "@" + AvatarStore.siteDomain(String(parts[1]))
     }
 
     /// At most one differing character per ten (edit distance), at least one.

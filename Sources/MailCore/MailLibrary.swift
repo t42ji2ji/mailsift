@@ -35,6 +35,9 @@ public final class MailLibrary: @unchecked Sendable {
     /// Each message's meta as sync last wrote it, so later syncs write only what changed: a row update rewrites the
     /// whole row, body included.
     private var writtenMeta: [Int64: Int] = [:]
+    /// Read status set here that Mail's index may not show yet (a busy Mail writes it late). Sync keeps it over the
+    /// older value until Mail's index agrees, or for a few minutes at most.
+    private var pendingRead: [Int64: (isRead: Bool, since: Date)] = [:]
 
     public init(source: MailSource, embedder: TextEmbedder?, databaseURL: URL = MailLibrary.defaultDatabaseURL()) throws {
         self.source = source
@@ -116,7 +119,19 @@ public final class MailLibrary: @unchecked Sendable {
             try store.delete(Array(gone))
             searcher.invalidate()
         }
-        let existing = metas.filter { stored.contains($0.id) }
+        let now = Date()
+        let existing = locked {
+            metas.filter { stored.contains($0.id) }.map { meta in
+                guard let pending = pendingRead[meta.id] else { return meta }
+                if meta.isRead == pending.isRead || now.timeIntervalSince(pending.since) > 300 {
+                    pendingRead[meta.id] = nil
+                    return meta
+                }
+                var kept = meta
+                kept.isRead = pending.isRead
+                return kept
+            }
+        }
         try store.updateMeta(locked { existing.filter { writtenMeta[$0.id] != $0.hashValue } })
         locked { writtenMeta = existing.reduce(into: [:]) { $0[$1.id] = $1.hashValue } }
         try refreshCounts(progress) { $0.totalMessages = metas.count }
@@ -291,7 +306,20 @@ public final class MailLibrary: @unchecked Sendable {
 
     /// Runs `action` on exactly `ids` through the source and mirrors the result in the index.
     public func perform(_ action: MailAction, ids: [Int64]) async throws -> ActionReport {
-        let result = try await source.perform(action, on: ids)
+        // Read status shows in the index at once; Mail can take a while when it is busy fetching.
+        let read: Bool? = action == .markRead ? true : action == .markUnread ? false : nil
+        if let read {
+            try store.setFlags(ids, isRead: read)
+            locked { for id in ids { pendingRead[id] = (read, Date()) } }
+        }
+        func revert(_ failed: [Int64]) throws {
+            guard let read, !failed.isEmpty else { return }
+            locked { for id in failed { pendingRead[id] = nil } }
+            try store.setFlags(failed, isRead: !read)
+        }
+        let result: ActionReport
+        do { result = try await source.perform(action, on: ids) } catch { try? revert(ids); throw error }
+        try revert(Array(result.failed.keys))
         let done = result.succeeded
         // The index now differs from what sync wrote; the next sync writes these again.
         locked { for id in done { writtenMeta[id] = nil } }

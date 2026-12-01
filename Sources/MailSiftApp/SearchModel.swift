@@ -423,20 +423,18 @@ final class SearchModel {
         }
     }
 
-    /// Marks an opened message read. Not held up by, nor holding up, other actions: the next message may be opened
-    /// before Mail answers.
+    /// Marks an opened message read, on screen first. Not held up by, nor holding up, other actions: the next message
+    /// may be opened before Mail answers. If Mail fails, it turns unread again.
     private func read(_ id: Int64, _ lib: MailLibrary) {
+        apply(.markRead, to: id)  // shown read at once; Mail can take a while on a busy day
+        reading.insert(id)
         Task {
-            do {
-                let report = try await lib.perform(.markRead, ids: [id])
-                if let why = report.failed[id] {
-                    if selection == id { actionError = why }
-                    return
-                }
-                apply(.markRead, to: id)
-            } catch {
-                if selection == id { actionError = Self.describe(error) }
-            }
+            var why: String?
+            do { why = try await lib.perform(.markRead, ids: [id]).failed[id] } catch { why = Self.describe(error) }
+            reading.remove(id)
+            guard let why else { return }
+            apply(.markUnread, to: id)
+            if selection == id { actionError = why }
         }
     }
 

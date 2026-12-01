@@ -105,7 +105,7 @@ public actor AvatarStore {
     }
 
     /// The registrable domain: mail.notion.so → notion.so, mailhunter.megabank.com.tw → megabank.com.tw.
-    static func siteDomain(_ domain: String) -> String {
+    public static func siteDomain(_ domain: String) -> String {
         let labels = domain.split(separator: ".")
         guard labels.count > 2 else { return domain }
         let second = labels[labels.count - 2]
