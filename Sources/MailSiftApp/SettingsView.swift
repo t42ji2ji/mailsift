@@ -211,6 +211,16 @@ private struct FoldRuleSettings: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            Toggle(isOn: Binding(get: { search.foldByCompany }, set: { search.foldByCompany = $0 })) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("同一家公司的通知收成一列").font(.system(size: 13, weight: .medium))
+                    Text("同一天、同一家公司自動寄來的信不論主旨都收在一起，例如交易所的入金、買單、到帳通知。關閉後只收主旨相同的。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
             if !search.foldRules.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(search.foldRules) { rule in

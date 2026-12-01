@@ -72,6 +72,13 @@ final class MCPServer {
               "subjects": ["type": "array", "items": ["type": "string"], "description": "Subject fragments, e.g. 登入通知"],
               "remove": bool("true: delete the rule with this name"),
               "reason": str("One short sentence: what this group gathers")], required: ["name", "reason"]),
+        tool("propose_fold_by_company", """
+            Propose turning folding by company on or off in the user's unread list. On: a company's automated mail \
+            from one day folds into one row whatever the subject. Off: unread mail folds only when sender and subject \
+            match. Fold rules apply either way. Does not change mail.
+            """,
+             ["on": bool("true: turn it on; false: turn it off"),
+              "reason": str("One short sentence: why")], required: ["on", "reason"]),
         tool("propose_category", """
             Propose adding or changing a topic category: the chips over the user's mail list (工作, 交易, 通知…). Custom \
             categories are found by comparing mail against their description, so write words that really appear in that \
@@ -233,6 +240,9 @@ final class MCPServer {
                 throw MailSourceError.other("senders or subjects is required")
             }
             return "Rule shown to the user; they will apply it in the app."
+        case "propose_fold_by_company":
+            guard a["on"] is Bool else { throw MailSourceError.other("on is required") }
+            return "Change shown to the user; they will apply it in the app."
         case "propose_category":
             guard !(a["name"] as? String ?? "").isEmpty else { throw MailSourceError.other("name is required") }
             return "Change shown to the user; they will apply it in the app."

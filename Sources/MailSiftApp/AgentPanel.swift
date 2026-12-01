@@ -444,7 +444,7 @@ private struct FoldRuleCard: View {
                 Text(proposal.remove ? "移除未讀分組" : "未讀分組").font(.system(size: 13, weight: .semibold))
                 Text(proposal.rule.name).font(.system(size: 13))
                 Spacer()
-                if !proposal.remove {
+                if !proposal.remove, proposal.byCompany == nil {
                     Text("目前 \(Fmt.count(model.unreadMatching(proposal.rule))) 封")
                         .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.muted)
                 }
@@ -452,7 +452,11 @@ private struct FoldRuleCard: View {
             if !proposal.reason.isEmpty {
                 Text(proposal.reason).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
             }
-            if !proposal.remove {
+            if let on = proposal.byCompany {
+                Text(on ? "開啟：同一天、同一家公司自動寄來的信不論主旨收成一列" : "關閉：只收主旨相同的")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !proposal.remove {
                 Text(proposal.rule.summary).font(.system(size: 12)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }

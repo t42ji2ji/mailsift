@@ -139,6 +139,10 @@ final class SearchModel {
 
     /// Groupings for unread mail, first match wins; the rest folds by sender and subject.
     private(set) var foldRules = FoldRule.load()
+    /// Unread notices from one company on one day fold into one row whatever the subject; off: by subject only.
+    var foldByCompany = UserDefaults.standard.object(forKey: "foldByCompany") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(foldByCompany, forKey: "foldByCompany") }
+    }
 
     func saveFoldRules(_ rules: [FoldRule]) {
         foldRules = rules

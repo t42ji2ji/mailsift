@@ -323,7 +323,16 @@ private struct HitList: View {
             let m = hit.meta
             if let rule = rules.first(where: { $0.matches(m) }) { keys[hit.id] = "rule:\(rule.id)"; continue }
             let sender = Self.foldSender(m.senderAddress)
-            guard showMatch else { keys[hit.id] = sender + "\n" + m.subject; continue }
+            guard showMatch else {
+                // Unread: a company's automated mail from one day folds whatever the subject (OKX: deposit received,
+                // purchase done, transfer on its way); people's mail folds only by subject.
+                if model.foldByCompany, MailLibrary.isAutomated(m.senderAddress), let domain = sender.split(separator: "@").last {
+                    keys[hit.id] = "@\(domain)\n\(Calendar.current.startOfDay(for: m.date).timeIntervalSince1970)"
+                } else {
+                    keys[hit.id] = sender + "\n" + m.subject
+                }
+                continue
+            }
             let subject = m.subject.replacingOccurrences(of: "[0-9][-0-9/.,:]*", with: "#", options: .regularExpression)
             let same = seen[sender, default: []].first { Self.nearlySame($0, subject) }
             if same == nil { seen[sender, default: []].append(subject) }
