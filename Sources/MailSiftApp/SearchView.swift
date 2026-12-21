@@ -443,6 +443,14 @@ private struct HitList: View {
             if !showMatch {
                 Text(Fmt.count(section.count)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.faint)
             }
+            // The unread section's rows on screen: single messages and opened groups, not closed groups or the rest.
+            if section.more?.opens == .unread {
+                let ids = visible(section).flatMap { entry -> [SearchHit] in
+                    if case .group(let key, _, _) = entry, !expanded.contains(key) { return [] }
+                    return entry.hits
+                }.filter { !$0.meta.isRead }.map(\.id)
+                if !ids.isEmpty { MarkAllRead(count: ids.count) { model.markRead(ids) } }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.top, 14)
