@@ -291,6 +291,8 @@ private struct HitList: View {
     @FocusState private var focused: Bool
     /// Folded groups opened to show their messages, by group key.
     @State private var expanded: Set<String> = []
+    /// Messages sliding out after Mark All Read, before they leave the list.
+    @State private var leaving: Set<Int64> = []
 
     /// A row of the list: one message, or several from one sender with one subject (or under one of the user's
     /// fold rules, named) under the newest of them.
@@ -398,8 +400,9 @@ private struct HitList: View {
                                         if expanded.remove(key) == nil { expanded.insert(key) }
                                     }
                                 } markRead: {
-                                    model.markRead(hits.filter { !$0.meta.isRead }.map(\.id))
+                                    markRead(hits.filter { !$0.meta.isRead }.map(\.id))
                                 }
+                                .leaving(hits.contains { leaving.contains($0.id) })
                                 .id("\(section.id)/\(key)")
                                 if expanded.contains(key) {
                                     ForEach(hits) { row(section, $0).padding(.leading, 16) }
@@ -428,6 +431,7 @@ private struct HitList: View {
 
     private func row(_ section: DateSection, _ hit: SearchHit) -> some View {
         HitRow(hit: hit, selected: model.selection == hit.id, showMatch: showMatch, terms: showMatch ? model.terms : [])
+            .leaving(leaving.contains(hit.id))
             .id(rowID(section, hit))
             .onTapGesture {
                 model.selection = hit.id
@@ -449,12 +453,22 @@ private struct HitList: View {
                     if case .group(let key, _, _) = entry, !expanded.contains(key) { return [] }
                     return entry.hits
                 }.filter { !$0.meta.isRead }.map(\.id)
-                if !ids.isEmpty { MarkAllRead(count: ids.count) { model.markRead(ids) } }
+                if !ids.isEmpty { MarkAllRead(count: ids.count) { markRead(ids) } }
             }
         }
         .padding(.horizontal, 10)
         .padding(.top, 14)
         .padding(.bottom, 4)
+    }
+
+    /// The rows slide out first, then leave the list and the rest close up over them.
+    private func markRead(_ ids: [Int64]) {
+        withAnimation(.easeIn(duration: 0.2)) { leaving.formUnion(ids) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            model.markRead(ids)
+            leaving.subtract(ids)
+        }
     }
 
     /// Acts on the right-clicked row without opening it, which would mark it read.
@@ -685,6 +699,10 @@ private struct GroupRow: View {
         .help(open ? L("收起", "Collapse") : L("展開這 \(hits.count) 封", "Expand \(hits.count) messages"))
         .onTapGesture(perform: toggle)
     }
+}
+
+private extension View {
+    func leaving(_ on: Bool) -> some View { offset(x: on ? -60 : 0).opacity(on ? 0 : 1) }
 }
 
 private struct MarkAllRead: View {
