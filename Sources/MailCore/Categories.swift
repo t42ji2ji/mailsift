@@ -166,7 +166,7 @@ extension MailLibrary {
     /// Addresses machines send from (no-reply, notifications, newsletters…), not people.
     public static func isAutomated(_ address: String) -> Bool {
         let local = address.split(separator: "@").first.map(String.init) ?? address
-        return local.range(of: #"no-?reply|do-?not-?reply|notif|mailer|news|bounce|^(info|support|service|updates?|hello|team|marketing|alerts?|billing|receipts?|account|security)$"#,
+        return local.range(of: #"no[-_]?reply|do[-_]?not[-_]?reply|notif|mailer|news|bounce|^(info|support|service|updates?|hello|team|marketing|alerts?|billing|receipts?|account|security)$"#,
                            options: .regularExpression) != nil
     }
 

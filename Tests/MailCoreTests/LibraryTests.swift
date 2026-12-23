@@ -44,6 +44,13 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(try library.message(id: 1).meta.isRead)
     }
 
+    func testAutomatedAddresses() {
+        for address in ["noreply@okx.com", "no-reply@asana.com", "testflight_no_reply@email.apple.com", "do_not_reply@line.me"] {
+            XCTAssertTrue(MailLibrary.isAutomated(address), address)
+        }
+        XCTAssertFalse(MailLibrary.isAutomated("lenny@substack.com"))
+    }
+
     func testTraits() async throws {
         let source = FakeSource(messages: [
             .make(1, subject: "question", sender: "friend@example.com"),
