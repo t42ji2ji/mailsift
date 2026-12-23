@@ -327,9 +327,11 @@ private struct HitList: View {
             let sender = Self.foldSender(m.senderAddress)
             guard showMatch else {
                 // Unread: a company's automated mail from one day folds whatever the subject (OKX: deposit received,
-                // purchase done, transfer on its way); people's mail folds only by subject.
+                // purchase done, transfer on its way); people's mail folds only by subject. TestFlight's build notices
+                // stay apart from Apple's other mail, which they would bury.
                 if model.foldByCompany, MailLibrary.isAutomated(m.senderAddress), let domain = sender.split(separator: "@").last {
-                    keys[hit.id] = "@\(domain)\n\(Calendar.current.startOfDay(for: m.date).timeIntervalSince1970)"
+                    let company = m.senderName.hasSuffix("TestFlight") ? "testflight" : domain
+                    keys[hit.id] = "@\(company)\n\(Calendar.current.startOfDay(for: m.date).timeIntervalSince1970)"
                 } else {
                     keys[hit.id] = sender + "\n" + m.subject
                 }
