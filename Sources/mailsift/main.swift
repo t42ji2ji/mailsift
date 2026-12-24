@@ -94,12 +94,7 @@ func modelInstalled() -> Bool {
 }
 
 func openLibrary(json: Bool, loadModel: Bool) async -> MailLibrary {
-    let source = AppleMailSource()
-    do {
-        try source.checkAccess()
-    } catch {
-        fail("\(error.localizedDescription) Grant Full Disk Access to this terminal (System Settings → Privacy & Security).", json: json)
-    }
+    guard let source = try? GmailSource(), !source.isEmpty else { fail("No mail yet. Open MailSift and sign in first.", json: json) }
     var embedder: TextEmbedder?
     if loadModel {
         embedder = try? await CoreMLEmbedder.load()
@@ -233,16 +228,12 @@ case "trash", "archive", "mark-read", "mark-unread", "flag", "unflag":
         }
         exit(0)
     }
-    do {
-        let r = try await lib.perform(action, ids: ids)
-        if json {
-            printJSON(r)
-        } else {
-            print("\(action.rawValue): \(r.succeeded.count) done, \(r.failed.count) failed")
-            for (id, why) in r.failed.sorted(by: { $0.key < $1.key }).prefix(20) { print("  \(id): \(why)") }
-        }
-    } catch {
-        fail(error.localizedDescription, json: json)
+    guard let r = SearchService.perform(action, ids: ids) else { fail("MailSift has to be open to change mail.", json: json) }
+    if json {
+        printJSON(r)
+    } else {
+        print("\(action.rawValue): \(r.succeeded.count) done, \(r.failed.count) failed")
+        for (id, why) in r.failed.sorted(by: { $0.key < $1.key }).prefix(20) { print("  \(id): \(why)") }
     }
 
 case "mcp":

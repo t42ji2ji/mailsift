@@ -4,3 +4,4 @@ build/
 *.db
 .wrangler
 design/
+Resources/google-client.json

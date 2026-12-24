@@ -319,6 +319,8 @@ final class SearchModel {
         guard let id = selection, let lib = app.library else { return }
         loadingMessage = true
         messageTask = Task {
+            // Older mail with attachments may not be on this Mac yet; without a connection its stored text is shown.
+            if let source = app.source, !source.isDownloaded(id) { try? await source.download(id) }
             let result = await Task.detached { Result { try lib.message(id: id) } }.value
             guard !Task.isCancelled, selection == id else { return }
             loadingMessage = false
@@ -326,7 +328,7 @@ final class SearchModel {
             case .success(let m):
                 message = m
                 html = m.html
-                if !m.meta.isRead { read(id, lib) }  // opening reads it, as in Mail
+                if !m.meta.isRead { read(id, lib) }  // opening reads it
                 Task {
                     let conversation = await Task.detached { (try? lib.thread(id)) ?? [] }.value
                     if selection == id { thread = conversation }
@@ -340,7 +342,7 @@ final class SearchModel {
         }
     }
 
-    /// Picks up new mail in the open conversation, such as a reply just sent from Mail.
+    /// Picks up new mail in the open conversation, such as a reply just sent.
     func refreshThread() {
         guard let id = selection, message != nil, let lib = app.library else { return }
         Task {
@@ -352,12 +354,12 @@ final class SearchModel {
     /// Set by the main view: asks the assistant to draft a reply to this message.
     @ObservationIgnored var requestDraft: ((Int64) -> Void)?
 
-    /// Opens a reply/forward window in Mail for the open message, or for `id` (a row right-clicked in the list).
+    /// Opens a reply/forward window for the open message, or for `id` (a row right-clicked in the list).
     func compose(_ kind: ComposeKind, on id: Int64? = nil, body: String? = nil) {
-        guard let id = id ?? selection, let lib = app.library else { return }
+        guard let id = id ?? selection else { return }
         actionError = nil
         Task {
-            do { try await lib.compose(kind, id: id, body: body) } catch { actionError = Self.describe(error) }
+            do { try await app.compose(kind, id: id, body: body) } catch { actionError = Self.describe(error) }
         }
     }
 
@@ -527,9 +529,6 @@ final class SearchModel {
     }
 
     static func describe(_ error: Error) -> String {
-        if case MailSourceError.automationDenied = error {
-            return L("MailSift 沒有控制 Mail 的權限。到「系統設定 › 隱私權與安全性 › 自動化」允許 MailSift 控制 Mail。", "MailSift isn’t allowed to control Mail. Allow it in System Settings › Privacy & Security › Automation.")
-        }
         return error.localizedDescription
     }
 }

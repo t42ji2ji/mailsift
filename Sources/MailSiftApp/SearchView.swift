@@ -14,6 +14,7 @@ struct SearchView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     searchBar
+                    SignInNotice(app: app)
                     if model.query.isEmpty, !model.categoryCounts.isEmpty { categoryBar }
                     results
                         .animation(.easeInOut(duration: 0.22), value: model.box)
@@ -22,12 +23,21 @@ struct SearchView: View {
                 .background(Theme.paper)
                 .overlay(alignment: .bottom) {
                     if let undo = model.undo {
-                        UndoPill(undo: undo) { model.undoLast() }
+                        UndoPill(text: undo.status ?? (undo.action == .junk ? L("已標為垃圾郵件", "Marked as junk") : L("已移到垃圾桶", "Moved to Trash")),
+                                 done: undo.done, help: L("移回收件匣（⌘Z）", "Move Back to Inbox (⌘Z)"),
+                                 action: undo.status == nil ? { model.undoLast() } : nil)
+                            .padding(.bottom, 16)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let sending = app.outbox.state {
+                        UndoPill(text: sending == .sent ? L("已寄出", "Sent") : L("寄出中…", "Sending…"), done: sending == .sent,
+                                 help: L("不寄了，回到編輯（⌘Z）", "Don’t Send, Go Back to Editing (⌘Z)"),
+                                 action: sending == .waiting ? { app.outbox.undo() } : nil)
                             .padding(.bottom, 16)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .animation(.easeOut(duration: 0.2), value: model.undo)
+                .animation(.easeOut(duration: 0.2), value: app.outbox.state)
 
                 if !narrow {
                     Rectangle().fill(Theme.hairline).frame(width: 1)
@@ -71,7 +81,7 @@ struct SearchView: View {
                 IconButton(symbol: "arrow.clockwise", help: L("立即收信並重新整理（⇧⌘N）", "Get New Mail and Refresh (⇧⌘N)")) { app.refreshNow() }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(app.status.phase == .syncing)
-                IconButton(symbol: "square.and.pencil", help: L("新郵件（⌘N）", "New Message (⌘N)")) { Compose.newMessage() }
+                IconButton(symbol: "square.and.pencil", help: L("新郵件（⌘N）", "New Message (⌘N)")) { app.newMessage() }
                     .keyboardShortcut("n", modifiers: .command)
             }
             .offset(x: 70)
@@ -546,27 +556,50 @@ private struct HitList: View {
     private func rowID(_ section: DateSection, _ hit: SearchHit) -> String { "\(section.id)/\(hit.id)" }
 }
 
-/// "已移到垃圾桶 · 復原" floating under the list after a message is trashed or marked as spam.
+/// Over the list while an account isn't signed in: its new mail doesn't come in.
+private struct SignInNotice: View {
+    let app: AppModel
+
+    var body: some View {
+        if let email = app.accountStates.filter({ $0.value == .signedOut }).keys.sorted().first {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("\(email) 還沒登入，收不到新信", "\(email) isn’t signed in, so new mail doesn’t arrive"))
+                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                SignInButton(app: app, email: email, label: L("用 Google 登入", "Sign In with Google"))
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+        }
+    }
+}
+
+/// "已移到垃圾桶 · 復原" floating under the list after a message is trashed, marked as spam or sent.
 private struct UndoPill: View {
-    let undo: SearchModel.Undo
-    let action: () -> Void
+    let text: String
+    var done = false
+    let help: String
+    /// Takes it back; nil once that is no longer possible.
+    let action: (() -> Void)?
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 12) {
-            if undo.done {
+            if done {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).symbolRenderingMode(.palette).foregroundStyle(.white, .green)
                     .padding(.trailing, -6)
             }
-            Text(undo.status ?? (undo.action == .junk ? L("已標為垃圾郵件", "Marked as junk") : L("已移到垃圾桶", "Moved to Trash")))
+            Text(text)
                 .foregroundStyle(Theme.paper.opacity(0.85))
-            if undo.status == nil {
+            if let action {
                 Button(action: action) {
                     Text(L("復原", "Undo")).fontWeight(.semibold).foregroundStyle(Theme.paper).underline(hovering)
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("z", modifiers: .command)
-                .help(L("移回收件匣（⌘Z）", "Move Back to Inbox (⌘Z)"))
+                .help(help)
                 .onHover { hovering = $0 }
                 .pointerStyle(.link)
             }

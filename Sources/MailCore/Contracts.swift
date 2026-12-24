@@ -8,7 +8,7 @@ public enum MailboxRole: String, Codable, Sendable {
 }
 
 public struct MailboxRef: Codable, Sendable, Hashable {
-    public var id: Int64          // source-specific mailbox id (Apple Mail: Envelope Index mailboxes.ROWID)
+    public var id: Int64          // source-specific mailbox id
     public var account: String    // account email address
     public var name: String       // display path, e.g. "[Gmail]/All Mail"
     public var role: MailboxRole
@@ -19,7 +19,7 @@ public struct MailboxRef: Codable, Sendable, Hashable {
 }
 
 public struct MessageMeta: Codable, Sendable, Hashable, Identifiable {
-    public var id: Int64          // Apple Mail: Envelope Index messages.ROWID == AppleScript `id` of the message
+    public var id: Int64          // stays the same wherever the message moves
     public var mailbox: MailboxRef
     public var date: Date
     public var subject: String
@@ -130,7 +130,6 @@ public enum MailAction: String, Codable, Sendable, CaseIterable {
     case deletePermanently
 }
 
-/// Writing in Mail.app: it owns the accounts and sending, MailSift only opens the window.
 public enum ComposeKind: String, Codable, Sendable, CaseIterable {
     case reply, replyAll, forward
 }
@@ -148,20 +147,18 @@ public struct ActionReport: Codable, Sendable {
 public enum MailSourceError: Error, LocalizedError, Sendable {
     case fullDiskAccessRequired
     case messageFileMissing(Int64)
-    case automationDenied
     case other(String)
 
     public var errorDescription: String? {
         switch self {
         case .fullDiskAccessRequired: "Full Disk Access is required to read Apple Mail data."
         case .messageFileMissing(let id): "Message file for \(id) is not on disk."
-        case .automationDenied: "Permission to control Mail was denied."
         case .other(let s): s
         }
     }
 }
 
-/// A mail backend. Only Apple Mail is implemented in v1; Gmail (API) comes later.
+/// A mail backend: `GmailSource`.
 public protocol MailSource: Sendable {
     var name: String { get }
     /// Throws `.fullDiskAccessRequired` when the store cannot be read.
@@ -179,8 +176,6 @@ public protocol MailSource: Sendable {
     func attachmentFile(_ meta: MessageMeta, _ attachment: Attachment) throws -> URL
     /// Has the mail client fetch an attachment it hasn't downloaded yet, then returns a file with its content.
     func downloadAttachment(_ meta: MessageMeta, _ attachment: Attachment) async throws -> URL
-    /// Opens a reply/forward window for `id` in the mail client, with `body` above the quoted original. Never sends.
-    func compose(_ kind: ComposeKind, id: Int64, body: String?) async throws
     /// Performs the action on exactly these message ids.
     func perform(_ action: MailAction, on ids: [Int64]) async throws -> ActionReport
     /// Mailing-list membership and conversation for these ids; ids the source doesn't know are left out.

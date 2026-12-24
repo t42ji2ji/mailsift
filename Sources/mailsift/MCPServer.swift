@@ -16,7 +16,7 @@ final class MCPServer {
     }
 
     static let tools: [[String: Any]] = [
-        tool("search_mail", "Search the user's Apple Mail by meaning and keywords. Rows as in list_recent.",
+        tool("search_mail", "Search the user's mail by meaning and keywords. Rows as in list_recent.",
              ["query": str("What to look for, in any language"), "limit": int("Max results (default 20)"),
               "account": str("Only this account email"), "sender": str("Sender address or name contains"),
               "after": str("YYYY-MM-DD"), "before": str("YYYY-MM-DD")], required: ["query"]),
@@ -93,7 +93,7 @@ final class MCPServer {
               "hidden": bool("true: hide its chip (mail is still labelled); false: show it"),
               "remove": bool("true: delete this custom category"),
               "reason": str("One short sentence: why")], required: ["name", "reason"]),
-        tool("draft_reply", "Show the user a reply draft for one message. Does not send: the user edits it and opens it in Mail.",
+        tool("draft_reply", "Show the user a reply draft for one message. Does not send: the user edits it, opens it in a compose window and sends it.",
              ["id": int("Message id to reply to"), "body": str("The reply text only: no subject, no greeting quote of the original"),
               "reply_all": ["type": "boolean", "description": "Reply to all recipients (default false)"]], required: ["id", "body"]),
         tool("index_status", "How much mail is indexed (keyword and semantic).", [:], required: []),
@@ -227,7 +227,10 @@ final class MCPServer {
         case "perform_action":
             let ids = (a["ids"] as? [Int] ?? []).map(Int64.init)
             guard !ids.isEmpty else { throw MailSourceError.other("ids is empty") }
-            return encode(try await library.perform(try parseAction(a["action"]), ids: ids))
+            guard let report = SearchService.perform(try parseAction(a["action"]), ids: ids) else {
+                throw MailSourceError.other("MailSift has to be open to change mail. Ask the user to open it.")
+            }
+            return encode(report)
         case "propose_action":
             _ = try parseAction(a["action"])
             guard !(a["ids"] as? [Int] ?? []).isEmpty || !(a["items"] as? [[String: Any]] ?? []).isEmpty else {
@@ -248,7 +251,7 @@ final class MCPServer {
             return "Change shown to the user; they will apply it in the app."
         case "draft_reply":
             guard a["id"] is Int, !(a["body"] as? String ?? "").isEmpty else { throw MailSourceError.other("id and body are required") }
-            return "Draft shown to the user; they can edit it and open it in Mail."
+            return "Draft shown to the user; they can edit it and open it in a compose window."
         case "index_status":
             return encode(library.status())
         default:

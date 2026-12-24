@@ -3,14 +3,15 @@ import SwiftUI
 
 @main
 struct MailSiftApp: App {
-    @State private var app = AppModel()
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         Window("MailSift", id: "main") {
-            RootView(app: app)
+            RootView(app: delegate.app)
                 .frame(minWidth: 600, minHeight: 560)
                 .background(Theme.canvas)
-                .task { app.start() }
+                .onAppear { delegate.openMain = { openWindow(id: "main") } }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
@@ -26,63 +27,55 @@ struct RootView: View {
         switch app.readiness {
         case .checking:
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .needsFullDiskAccess:
-            AccessView(app: app, failure: nil).id(language)
+        case .importing:
+            VStack(spacing: 12) {
+                ProgressView().controlSize(.small)
+                Text(L("正在搬 Apple Mail 裡的信", "Bringing over your mail from Apple Mail")).foregroundStyle(Theme.muted)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .needsSignIn:
+            SignInView(app: app).id(language)
         case .failed(let message):
-            AccessView(app: app, failure: message).id(language)
+            Message(symbol: "exclamationmark.circle", text: message)
         case .ready:
             MainView(app: app)
         }
     }
 }
 
-struct AccessView: View {
+/// First launch without any mail: one button to Google.
+struct SignInView: View {
     let app: AppModel
-    let failure: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             Wordmark()
-            if let failure {
-                Text(L("無法讀取 Mail 資料", "Can’t Read Mail Data")).font(.system(size: 26, weight: .semibold))
-                Text(failure).foregroundStyle(Theme.muted).textSelection(.enabled)
-                Button(L("重新檢查", "Check Again")) { app.start() }.buttonStyle(InkButtonStyle())
-            } else {
-                Text(L("需要完整磁碟取用權限", "Full Disk Access Required")).font(.system(size: 26, weight: .semibold))
-                VStack(alignment: .leading, spacing: 12) {
-                    Step(n: 1, text: L("打開「系統設定 › 隱私權與安全性 › 完整磁碟取用權限」", "Open System Settings › Privacy & Security › Full Disk Access"))
-                    Step(n: 2, text: L("開啟 MailSift", "Turn on MailSift"))
-                                    }
-                HStack(spacing: 10) {
-                    Button(L("打開系統設定", "Open System Settings")) { app.openFullDiskAccessSettings() }
-                        .buttonStyle(InkButtonStyle())
-                        .keyboardShortcut(.defaultAction)
-                    Button(L("重新檢查", "Check Again")) { app.start() }.buttonStyle(LineButtonStyle())
-                }
-            }
+            Text(L("登入你的 Gmail", "Sign In to Your Gmail")).font(.system(size: 26, weight: .semibold))
+            SignInButton(app: app, email: nil, label: L("用 Google 登入", "Sign In with Google"))
         }
         .frame(maxWidth: 440, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                app.recheckAccess()
-            }
-        }
     }
+}
 
-    private struct Step: View {
-        let n: Int
-        let text: String
+/// Starts sign-in in the browser; while that is open it says so and can be called off.
+struct SignInButton: View {
+    let app: AppModel
+    /// The account to sign in to again; nil adds one.
+    let email: String?
+    let label: String
 
-        var body: some View {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("\(n)")
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .frame(width: 20, height: 20)
-                    .overlay(Circle().strokeBorder(Theme.ink.opacity(0.6)))
-                Text(text).font(.system(size: 14))
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if app.signingIn == email ?? "" {
+                HStack(spacing: 10) {
+                    Text(L("在瀏覽器裡完成登入", "Finish signing in in your browser")).foregroundStyle(Theme.muted)
+                    Button(L("取消", "Cancel")) { app.cancelSignIn() }.buttonStyle(LineButtonStyle())
+                }
+            } else {
+                Button(label) { app.signIn(email) }.buttonStyle(InkButtonStyle()).disabled(app.signingIn != nil)
             }
+            if let error = app.signInError { Text(error).font(.system(size: 12)).foregroundStyle(Theme.flag).textSelection(.enabled) }
         }
     }
 }
@@ -146,6 +139,7 @@ struct MainView: View {
         }
     }
 
+    private static var escapeMonitor: Any?
     let app: AppModel
     @State private var pane: Pane = .box(.inbox)
     /// The rail toggle: collapsed keeps only the icons.
@@ -198,8 +192,17 @@ struct MainView: View {
             if case .box = pane {} else { pane = .box(search.box) }
             search.selection = id
         })
+        .onChange(of: app.requestedMessage, initial: true) {
+            guard let id = app.requestedMessage else { return }
+            app.requestedMessage = nil
+            pane = .box(.inbox)
+            search.box = .inbox
+            search.selection = id
+        }
         .onAppear {
-            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // The window can close and open again; only its latest content listens.
+            if let old = Self.escapeMonitor { NSEvent.removeMonitor(old) }
+            Self.escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
                 else { return event }
                 return escape(in: event.window) ? nil : event
@@ -330,7 +333,7 @@ private struct AccountItem: View {
     }
 }
 
-/// An account Mail is still downloading: listed so it's known to be coming, not yet selectable.
+/// An account whose first mail is still on its way: listed so it's known to be coming, not yet selectable.
 private struct SyncingAccountItem: View {
     let account: String
 
@@ -344,7 +347,7 @@ private struct SyncingAccountItem: View {
         .padding(.leading, 20)
         .padding(.trailing, 6)
         .frame(height: 26)
-        .help(L("\(account)：Apple Mail 還在下載這個帳號的信，下載好就會出現", "\(account): Apple Mail is still downloading this account’s mail; it appears once the download finishes"))
+        .help(L("\(account)：正在下載第一批信", "\(account): downloading its first mail"))
     }
 }
 

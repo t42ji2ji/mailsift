@@ -217,6 +217,11 @@ public final class MailLibrary: @unchecked Sendable {
         }
     }
 
+    /// Inbox mail received after `date`, newest first, with its category once it has one.
+    public func arrivals(after date: Date) -> [(meta: MessageMeta, snippet: String, category: String?)] {
+        ((try? store.arrivals(after: date)) ?? []).map { ($0.meta, Searcher.snippet($0.body, terms: []), $0.category) }
+    }
+
     /// How many messages are in a browse box.
     public func count(_ box: BrowseBox, accounts: [String]? = nil, category: String? = nil) -> Int {
         (try? store.count(box, accounts: accounts, category: category)) ?? 0
@@ -228,10 +233,6 @@ public final class MailLibrary: @unchecked Sendable {
 
     public func downloadAttachment(_ meta: MessageMeta, _ attachment: Attachment) async throws -> URL {
         try await source.downloadAttachment(meta, attachment)
-    }
-
-    public func compose(_ kind: ComposeKind, id: Int64, body: String? = nil) async throws {
-        try await source.compose(kind, id: id, body: body)
     }
 
     /// What is in Trash right now, straight from the source.

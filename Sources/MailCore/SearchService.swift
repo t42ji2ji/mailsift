@@ -7,6 +7,9 @@ public enum SearchService {
         var query: String
         var filter: SearchFilter
         var limit: Int
+        /// Set: run this action on `ids` instead of searching. Only the app is signed in to Gmail.
+        var action: MailAction?
+        var ids: [Int64]?
     }
 
     /// ~/Library/Application Support/MailSift/search.sock
@@ -33,10 +36,14 @@ public enum SearchService {
                 setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
                 Task {
                     defer { close(client) }
-                    guard library.canSearchByMeaning, let line = readLine(client),
-                          let request = try? JSONDecoder().decode(Request.self, from: line),
-                          let hits = try? await library.search(request.query, filter: request.filter, limit: request.limit),
-                          var data = try? JSONEncoder().encode(hits) else { return }
+                    guard let line = readLine(client), let request = try? JSONDecoder().decode(Request.self, from: line) else { return }
+                    var answer: Data?
+                    if let action = request.action {
+                        answer = try? JSONEncoder().encode(await library.perform(action, ids: request.ids ?? []))
+                    } else if library.canSearchByMeaning {
+                        answer = try? JSONEncoder().encode(await library.search(request.query, filter: request.filter, limit: request.limit))
+                    }
+                    guard var data = answer else { return }
                     data.append(0x0A)
                     data.withUnsafeBytes { _ = write(client, $0.baseAddress, $0.count) }
                 }
@@ -46,6 +53,15 @@ public enum SearchService {
 
     /// Caller side: nil when the app is not running or cannot search by meaning yet.
     public static func search(_ query: String, filter: SearchFilter, limit: Int) -> [SearchHit]? {
+        ask(Request(query: query, filter: filter, limit: limit))
+    }
+
+    /// Caller side: has the app act on these messages; nil when it is not running.
+    public static func perform(_ action: MailAction, ids: [Int64]) -> ActionReport? {
+        ask(Request(query: "", filter: .init(), limit: 0, action: action, ids: ids))
+    }
+
+    private static func ask<T: Decodable>(_ request: Request) -> T? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -53,12 +69,12 @@ public enum SearchService {
         let connected = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard connected == 0, var data = try? JSONEncoder().encode(Request(query: query, filter: filter, limit: limit))
+        guard connected == 0, var data = try? JSONEncoder().encode(request)
         else { return nil }
         data.append(0x0A)
         guard data.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == data.count,
               let line = readLine(fd) else { return nil }
-        return try? JSONDecoder().decode([SearchHit].self, from: line)
+        return try? JSONDecoder().decode(T.self, from: line)
     }
 
     private static func address(_ path: String) -> sockaddr_un? {

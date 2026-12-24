@@ -674,7 +674,7 @@ private struct DraftCard: View {
                     Text(message).font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled)
                 }
                 HStack(spacing: 8) {
-                    Button(draft.state == .opened ? L("再次在 Mail 開啟", "Open in Mail Again") : L("在 Mail 開啟", "Open in Mail")) { model.openDraft(itemID) }
+                    Button(draft.state == .opened ? L("再次開啟", "Open Again") : L("開啟並寄出", "Open to Send")) { model.openDraft(itemID) }
                         .buttonStyle(InkButtonStyle())
                         .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if draft.state != .opened {

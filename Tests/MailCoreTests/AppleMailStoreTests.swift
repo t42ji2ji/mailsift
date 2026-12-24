@@ -33,50 +33,6 @@ final class AppleMailStoreTests: XCTestCase {
         }
     }
 
-    func testScriptText() {
-        let src = MailScript.MailboxSpec(accountUUID: "ABC", path: "[Gmail]/全部郵件")
-        let s = MailScript.script(.markRead, ids: [1, 22], source: src)
-        XCTAssertTrue(s.contains("set mb to mailbox \"[Gmail]/全部郵件\" of account id \"ABC\""))
-        XCTAssertTrue(s.contains("repeat with i in {1, 22}"))
-        XCTAssertTrue(s.contains("set read status of («class mssg» id (contents of i) of mb) to true"))
-        XCTAssertTrue(MailScript.script(.trash, ids: [1], source: src).contains("delete («class mssg» id (contents of i) of mb)"))
-        let archive = MailScript.script(.archive, ids: [1], source: MailScript.MailboxSpec(accountUUID: "ABC", path: "INBOX"), target: src)
-        XCTAssertTrue(archive.contains("move («class mssg» id (contents of i) of mb) to mailbox \"[Gmail]/全部郵件\" of account id \"ABC\""))
-        XCTAssertEqual(MailScript.MailboxSpec(accountUUID: nil, path: "a\"b").reference, "mailbox \"a\\\"b\"")
-        XCTAssertEqual(MailScript.failures(fromOutput: "5\t-1728 Can’t get message.\n7\t-10000 x\n"), [5: "-1728 Can’t get message.", 7: "-10000 x"])
-    }
-
-    /// Runs osascript for real, without addressing Mail.
-    func testScriptRunner() async throws {
-        let out = try await MailScriptRunner.run("return \"1\" & tab & \"ok\" & linefeed & \"2\" & tab & \"x\"")
-        XCTAssertEqual(MailScript.failures(fromOutput: out), [1: "ok", 2: "x"])
-        do { _ = try await MailScriptRunner.run("error \"denied\" number -1743"); XCTFail("expected throw") }
-        catch MailSourceError.automationDenied {}
-        do { _ = try await MailScriptRunner.run("error \"boom\" number -2700"); XCTFail("expected throw") }
-        catch MailSourceError.other(let msg) { XCTAssertTrue(msg.contains("boom"), msg) }
-    }
-
-    /// Compiles (never runs) every generated script against Mail's dictionary.
-    func testScriptsCompile() throws {
-        guard FileManager.default.fileExists(atPath: "/System/Applications/Mail.app") else { throw XCTSkip("no Mail.app") }
-        let src = MailScript.MailboxSpec(accountUUID: "00000000-0000-0000-0000-000000000000", path: "[Gmail]/All Mail")
-        let dst = MailScript.MailboxSpec(accountUUID: "00000000-0000-0000-0000-000000000000", path: "INBOX")
-        for action in MailAction.allCases {
-            let script = MailScript.script(action, ids: [1, 2], source: src, target: action == .archive ? dst : nil)
-            let out = FileManager.default.temporaryDirectory.appendingPathComponent("mailsift-\(action).scpt")
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/osacompile")
-            p.arguments = ["-o", out.path, "-e", script]
-            let err = Pipe()
-            p.standardError = err
-            try p.run()
-            p.waitUntilExit()
-            let msg = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            XCTAssertEqual(p.terminationStatus, 0, "\(action): \(msg)")
-            try? FileManager.default.removeItem(at: out)
-        }
-    }
-
     // MARK: Real store (this machine only)
 
     private func realSource() throws -> AppleMailSource {
@@ -122,32 +78,6 @@ final class AppleMailStoreTests: XCTestCase {
         for (account, n) in inbox { XCTAssertEqual(Double(n), Double(mailCounts[account] ?? 0), accuracy: max(5, Double(n) * 0.01), account) }
     }
 
-    func testListMailboxTrashAndSpam() throws {
-        let src = try realSource()
-        let trash = try src.listMailbox(.trash), spam = try src.listMailbox(.spam)
-        print("trash: \(trash.count), spam: \(spam.count)")
-        XCTAssertTrue(trash.allSatisfy { $0.mailbox.role == .trash && !$0.inInbox })
-        XCTAssertTrue(spam.allSatisfy { $0.mailbox.role == .spam && !$0.inInbox })
-        XCTAssertEqual(try src.listMailbox(.sent), [])
-        // restore moves Trash and Spam messages to their account's INBOX (planned only; nothing runs).
-        if let t = trash.first, let j = spam.first {
-            let plan = try src.plan(.restore, ids: [t.id, j.id])
-            XCTAssertTrue(plan.noop.isEmpty && plan.failed.isEmpty)
-            XCTAssertEqual(Set(plan.jobs.flatMap(\.ids)), [t.id, j.id])
-            XCTAssertTrue(plan.jobs.allSatisfy { $0.target?.path == "INBOX" })
-            XCTAssertEqual(Set(plan.jobs.map { MailboxRoles.role(forPath: $0.source.path) }), [.trash, .spam])
-        }
-        // junk moves an inbox message to its account's Spam mailbox, and is a no-op on mail already in Spam.
-        if let m = try src.listMessages().first(where: \.inInbox), let j = spam.first {
-            let plan = try src.plan(.junk, ids: [m.id, j.id])
-            XCTAssertEqual(plan.noop, [j.id])
-            XCTAssertEqual(plan.jobs.flatMap(\.ids), [m.id])
-            XCTAssertEqual(plan.jobs.first.flatMap { MailboxRoles.role(forPath: $0.target?.path ?? "") }, .spam)
-        }
-        let searchable = Set(try src.listMessages().map(\.id))
-        XCTAssertTrue(searchable.isDisjoint(with: trash.map(\.id)) && searchable.isDisjoint(with: spam.map(\.id)))
-    }
-
     func testParseSamplesOnRealStore() throws {
         let src = try realSource()
         let all = try src.listMessages()
@@ -177,63 +107,4 @@ final class AppleMailStoreTests: XCTestCase {
         for m in sample.prefix(50) { XCTAssertEqual(bodies[m.id], try src.parse(m).bodyText) }
     }
 
-    func testPlanOnRealStore() throws {
-        let src = try realSource()
-        let db = try src.openIndex()
-        let boxes = try src.mailboxes(db)
-        // A Gmail message carrying the INBOX label, and one that doesn't.
-        var labelled: Int64?, unlabelled: Int64?
-        try db.query("""
-            select m.ROWID, m.mailbox, exists(select 1 from labels l where l.message_id = m.ROWID and l.mailbox_id in
-                (select ROWID from mailboxes where url like '%/INBOX'))
-            from messages m where m.deleted = 0 order by m.ROWID desc limit 5000
-            """) { r in
-            guard boxes[r.int(1)]?.role == .allMail else { return }
-            if r.int(2) == 1 { if labelled == nil { labelled = r.int(0) } } else if unlabelled == nil { unlabelled = r.int(0) }
-        }
-        guard let labelled, let unlabelled else { throw XCTSkip("no Gmail sample") }
-
-        let plan = try src.plan(.archive, ids: [labelled, unlabelled, 999_999_999])
-        XCTAssertEqual(plan.noop, [unlabelled])
-        XCTAssertNotNil(plan.failed[999_999_999])
-        XCTAssertEqual(plan.jobs.count, 1)
-        XCTAssertEqual(plan.jobs.first?.source.path, "INBOX")
-        XCTAssertEqual(plan.jobs.first.flatMap { $0.target.map { MailboxRoles.role(forPath: $0.path) } }, .allMail)
-        XCTAssertEqual(plan.jobs.first?.ids, [labelled])
-
-        let read = try src.plan(.markRead, ids: [labelled, unlabelled])
-        XCTAssertEqual(read.jobs.flatMap(\.ids).sorted(), [labelled, unlabelled].sorted())
-        XCTAssertTrue(read.jobs.allSatisfy { MailboxRoles.role(forPath: $0.source.path) == .allMail })
-    }
-
-    /// perform() with a fake script runner: nothing reaches Mail.
-    func testPerformWithFakeRunner() async throws {
-        let real = try realSource()
-        let ids = try real.listMessages().prefix(3).map(\.id)
-        guard ids.count == 3 else { throw XCTSkip("too few messages") }
-        let scripts = ScriptLog()
-        let src = AppleMailSource(runScript: { script in
-            await scripts.append(script)
-            return "\(ids[1])\t-1728 Can’t get message.\n"
-        })
-        let report = try await src.perform(.flag, on: ids + [999_999_999])
-        XCTAssertEqual(Set(report.succeeded), Set([ids[0], ids[2]]))
-        XCTAssertEqual(Set(report.failed.keys), Set([ids[1], 999_999_999]))
-        let sent = await scripts.all
-        XCTAssertFalse(sent.isEmpty)
-        XCTAssertTrue(sent.allSatisfy { $0.contains("set flagged status of") })
-
-        // A failing script fails its own ids but keeps the report.
-        let flaky = AppleMailSource(runScript: { _ in throw MailSourceError.other("Mail busy") })
-        let partial = try await flaky.perform(.flag, on: ids)
-        XCTAssertEqual(Set(partial.failed.keys), Set(ids))
-
-        let denied = AppleMailSource(runScript: { _ in throw MailSourceError.automationDenied })
-        do { _ = try await denied.perform(.markRead, on: ids); XCTFail("expected throw") } catch MailSourceError.automationDenied {}
-    }
-}
-
-private actor ScriptLog {
-    var all: [String] = []
-    func append(_ s: String) { all.append(s) }
 }

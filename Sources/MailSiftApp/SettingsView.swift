@@ -1,5 +1,6 @@
 import AppKit
 import MailCore
+import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
@@ -22,6 +23,8 @@ struct SettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                AccountSettings(app: app)
+                NotificationSettings(app: app, search: search)
                 VStack(alignment: .leading, spacing: 14) {
                     Eyebrow(L("郵件內容", "Message Content"))
                     Toggle(isOn: $loadRemote) {
@@ -37,23 +40,6 @@ struct SettingsView: View {
                 }
                 CategorySettings(search: search)
                 FoldRuleSettings(search: search)
-                VStack(alignment: .leading, spacing: 14) {
-                    Eyebrow(L("帳號", "Accounts"))
-                    Text(L("MailSift 讀的是 Apple Mail 裡的帳號。在系統設定的「網際網路帳號」加入帳號並開啟「郵件」，下一次同步就會出現。", "MailSift reads the accounts in Apple Mail. Add an account under Internet Accounts in System Settings and turn on Mail; it appears after the next sync."))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !search.accounts.isEmpty || !search.syncingAccounts.isEmpty {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(search.accounts, id: \.self) { AccountRow(account: $0, syncing: false) }
-                            ForEach(search.syncingAccounts, id: \.self) { AccountRow(account: $0, syncing: true) }
-                        }
-                    }
-                    Button(L("新增郵件帳號…", "Add Mail Account…")) {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!)
-                    }
-                    .buttonStyle(LineButtonStyle())
-                }
                 IndexSettings(app: app)
                 AgentSetupSettings()
             }
@@ -67,24 +53,98 @@ struct SettingsView: View {
     }
 }
 
-/// An account set up in Apple Mail; one still downloading says so.
-private struct AccountRow: View {
-    let account: String
-    let syncing: Bool
+private struct AccountSettings: View {
+    let app: AppModel
+    @State private var removing: String?
 
     var body: some View {
-        HStack(spacing: 10) {
-            if syncing {
-                ProgressView().controlSize(.mini).frame(width: 16)
-            } else {
-                Image(systemName: "envelope").font(.system(size: 12)).foregroundStyle(Theme.muted).frame(width: 16)
+        VStack(alignment: .leading, spacing: 14) {
+            Eyebrow(L("帳號", "Accounts"))
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(app.accountStates.keys.sorted(), id: \.self) { email in
+                    HStack(spacing: 10) {
+                        Avatar(address: email, name: email, size: 18)
+                        Text(email).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        state(email)
+                        IconButton(symbol: "trash", help: L("從這台 Mac 移除", "Remove from This Mac")) { removing = email }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 42)
+                }
             }
-            Text(account).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 8)
-            if syncing { Text(L("同步中", "Syncing")).font(.system(size: 11)).foregroundStyle(Theme.faint) }
+            .hairlineBorder()
+            SignInButton(app: app, email: nil, label: L("新增 Gmail 帳號", "Add Gmail Account"))
         }
-        .frame(height: 30)
-        .help(syncing ? L("\(account)：Apple Mail 還在下載這個帳號的信，下載好就會出現", "\(account): Apple Mail is still downloading this account’s mail; it appears once the download finishes") : account)
+        .confirmationDialog(L("從這台 Mac 移除 \(removing ?? "")？", "Remove \(removing ?? "") from this Mac?"),
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button(L("移除", "Remove"), role: .destructive) { if let removing { app.remove(removing) } }
+        } message: {
+            Text(L("Gmail 上的信不受影響。", "Your mail at Gmail isn’t affected."))
+        }
+    }
+
+    @ViewBuilder private func state(_ email: String) -> some View {
+        switch app.accountStates[email] {
+        case .live:
+            Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .green).help(L("即時收信中", "Receiving mail as it arrives"))
+        case .syncing(let done, let total):
+            Text("\(Fmt.count(done)) / \(Fmt.count(total))").font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.muted)
+            ThinProgress(value: total > 0 ? Double(done) / Double(total) : 0).frame(width: 80, height: 3)
+        case .connecting, nil:
+            Text(L("連線中", "Connecting")).font(.system(size: 11)).foregroundStyle(Theme.muted)
+        case .offline(let why):
+            Text(L("連不上，稍後重試", "Can’t connect, will retry")).font(.system(size: 11)).foregroundStyle(Theme.flag).help(why)
+        case .signedOut:
+            if app.signingIn == email {
+                Text(L("在瀏覽器裡完成登入", "Finish in your browser")).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                Button(L("取消", "Cancel")) { app.cancelSignIn() }.buttonStyle(LineButtonStyle())
+            } else {
+                Button(L("登入", "Sign In")) { app.signIn(email) }.buttonStyle(LineButtonStyle()).disabled(app.signingIn != nil)
+            }
+        }
+    }
+}
+
+/// Which new mail notifies, and whether MailSift runs from login so it can.
+private struct NotificationSettings: View {
+    let app: AppModel
+    let search: SearchModel
+    @State private var atLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        @Bindable var notifier = app.notifier
+        VStack(alignment: .leading, spacing: 14) {
+            Eyebrow(L("通知", "Notifications"))
+            Toggle(isOn: $notifier.enabled) { Text(L("有新信時通知", "Notify me of new mail")).font(.system(size: 13, weight: .medium)) }
+                .toggleStyle(.switch)
+            if notifier.enabled {
+                if notifier.denied {
+                    HStack(spacing: 10) {
+                        Text(L("macOS 目前不允許 MailSift 通知", "macOS isn’t letting MailSift notify you")).font(.system(size: 12)).foregroundStyle(Theme.flag)
+                        Button(L("打開系統設定", "Open System Settings")) {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=app.dorara.mailsift")!)
+                        }
+                        .buttonStyle(LineButtonStyle())
+                    }
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading, spacing: 10) {
+                    ForEach(search.categories + [.other]) { c in
+                        Toggle(c.displayName, isOn: Binding(get: { !notifier.muted.contains(c.id) }, set: { on in
+                            if on { notifier.muted.remove(c.id) } else { notifier.muted.insert(c.id) }
+                        }))
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 13))
+                    }
+                }
+            }
+            Toggle(isOn: Binding(get: { atLogin }, set: { on in
+                if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+                atLogin = SMAppService.mainApp.status == .enabled
+            })) { Text(L("登入 Mac 時自動啟動", "Open at login")).font(.system(size: 13, weight: .medium)) }
+                .toggleStyle(.switch)
+        }
+        .task { await notifier.refreshPermission() }
     }
 }
 
@@ -288,7 +348,7 @@ private struct AgentSetupSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Eyebrow(L("連接 Claude Code · Codex", "Connect Claude Code · Codex"))
-            Text(L("複製後貼進 Claude Code 或 Codex 的對話，它會自己把 MailSift 接成 MCP server，之後在任何資料夾都能用語意搜尋、讀你的信。執行它的終端機需要「完全取用磁碟」權限；MailSift 開著時搜尋最快。", "Copy and paste into a Claude Code or Codex conversation; it adds MailSift as an MCP server itself, then can search your mail by meaning and read it from any folder. The terminal running it needs Full Disk Access; search is fastest while MailSift is open."))
+            Text(L("複製後貼進 Claude Code 或 Codex 的對話，它會自己把 MailSift 接成 MCP server，之後在任何資料夾都能用語意搜尋、讀你的信。MailSift 開著時搜尋最快。", "Copy and paste into a Claude Code or Codex conversation; it adds MailSift as an MCP server itself, then can search your mail by meaning and read it from any folder. Search is fastest while MailSift is open."))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -325,7 +385,7 @@ enum AgentSetup {
 
     static func prompt(for backend: AgentBackend) -> String {
         """
-        I use MailSift, a Mac app that indexes all of my Apple Mail locally: every message is embedded on this Mac \
+        I use MailSift, a Mac app that indexes all of my Gmail locally: every message is embedded on this Mac \
         (EmbeddingGemma 2) for semantic search, alongside a keyword index and topic categories. Please connect it as an \
         MCP server by running this in the shell:
 
@@ -341,7 +401,7 @@ enum AgentSetup {
         for my confirmation before perform_action.
 
         Without MCP, the same index answers from the shell: \(CLIPath.quoted) search "<what you're looking for>" --json
-        The terminal running you needs Full Disk Access to read Mail's data. Searches are fastest while MailSift is open.
+        Searches are fastest while MailSift is open, and it has to be open for perform_action.
         """
     }
 }

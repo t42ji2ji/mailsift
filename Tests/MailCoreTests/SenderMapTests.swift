@@ -40,7 +40,7 @@ final class SenderMapTests: XCTestCase {
     /// Timing on the real index; skipped unless MAILSIFT_REAL=1.
     func testRealSenderMapTiming() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["MAILSIFT_REAL"] == "1")
-        let lib = try MailLibrary(source: AppleMailSource(), embedder: nil)
+        let lib = try MailLibrary(source: GmailSource(), embedder: nil)
         let start = Date()
         let map = lib.senderMap()
         print("sender map: \(map.points.count) senders, \(map.clusters.count) clusters in \(Date().timeIntervalSince(start))s")

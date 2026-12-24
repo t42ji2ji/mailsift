@@ -791,9 +791,8 @@ final class AgentModel {
     }
 
     func reply(to id: Int64) {
-        guard let lib = app.library else { return }
         Task {
-            do { try await lib.compose(.reply, id: id, body: nil) } catch {
+            do { try await app.compose(.reply, id: id) } catch {
                 mailStates[id, default: .init()].error = SearchModel.describe(error)
             }
         }
@@ -805,13 +804,13 @@ final class AgentModel {
 
     func openDraft(_ itemID: Int) {
         guard let i = items.firstIndex(where: { $0.id == itemID }), case .draft(let draft) = items[i].kind,
-              draft.state == .pending || draft.state == .opened || draft.state.isFailure, let lib = app.library else { return }
+              draft.state == .pending || draft.state == .opened || draft.state.isFailure else { return }
         updateDraft(itemID) { $0.state = .opening }
         Task {
             do {
-                try await lib.compose(draft.replyAll ? .replyAll : .reply, id: draft.id, body: draft.body)
+                try await app.compose(draft.replyAll ? .replyAll : .reply, id: draft.id, body: draft.body)
                 updateDraft(itemID) { $0.state = .opened }
-                outcomes.append("User opened the reply draft for message \(draft.id) in Mail.")
+                outcomes.append("User opened the reply draft for message \(draft.id) in a compose window.")
             } catch {
                 updateDraft(itemID) { $0.state = .failed(SearchModel.describe(error)) }
             }
@@ -849,7 +848,7 @@ final class AgentModel {
         weekday.dateFormat = "EEEE"
         let zone = String(format: "%@ (UTC%@%02d:%02d)", tz.identifier, offset < 0 ? "-" : "+", abs(offset) / 60, abs(offset) % 60)
         var lines = [
-            "You are the mail assistant inside MailSift, a macOS app that searches the user's Apple Mail.",
+            "You are the mail assistant inside MailSift, a macOS app that searches the user's Gmail.",
             "Answer in the user's language; default to \(AppLanguage.english ? "English" : "Traditional Chinese (Taiwan)"). Be concise.",
             "Now: \(Fmt.date.string(from: now)) \(weekday.string(from: now)), \(zone).",
             "",
@@ -860,7 +859,7 @@ final class AgentModel {
             "- To group the unread list (the user asks to tidy, merge or regroup unread mail), look at the unread mail first (list_recent unread true), then call propose_fold_rule once per group with sender domains and/or subject words that catch that kind of mail now and later. Keep groups specific; the user applies each in the app. Never say a rule is set; say it is proposed.",
             "- Without rules, unread mail folds by sender and subject, and while folding by company is on, a company's automated mail from one day folds into one row whatever the subject. When the user wants that looser or stricter, call propose_fold_by_company.",
             "- To add or change a topic category (the chips over the list), call propose_category. For a description, first look at real mail of that kind (search_mail) and write words that appear in it. The user applies it in the app.",
-            "- To draft a reply, read_mail first, then call draft_reply with the id and the reply text (in the original message's language unless asked). The user edits it and opens it in Mail; nothing is sent.",
+            "- To draft a reply, read_mail first, then call draft_reply with the id and the reply text (in the original message's language unless asked). The user edits it, opens it in a compose window and sends it; you never send.",
             "- Every time you mention a specific message, write its id as [[id]], e.g. [[12345]]. The app turns it into a link that opens the message, with mail actions, and the link already shows sender and subject, so don't repeat them. Use only ids from tool results or the context; never refer to a message by subject alone. Put each listed message on its own line.",
         ]
         if !outcomes.isEmpty { lines += ["", "Since your last reply:"] + outcomes.map { "- " + $0 } }

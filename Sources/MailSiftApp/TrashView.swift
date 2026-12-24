@@ -11,7 +11,7 @@ final class TrashModel {
     private(set) var restoring: Int?
     var result: String?
 
-    /// .trash, .spam or .drafts: unindexed mailboxes read straight from Mail.
+    /// .trash, .spam or .drafts: unindexed mailboxes.
     let role: MailboxRole
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private var previewTask: Task<Void, Never>?
@@ -20,6 +20,9 @@ final class TrashModel {
         self.app = app
         self.role = role
     }
+
+    /// Changes when mail does, so the list follows drafts saved and mail moved elsewhere.
+    var revision: Int { app.indexRevision }
 
     var title: String { role == .spam ? L("垃圾郵件", "Junk") : role == .drafts ? L("草稿", "Drafts") : L("垃圾桶", "Trash") }
     /// Both move the mail back to the inbox.
@@ -37,15 +40,24 @@ final class TrashModel {
         }
     }
 
-    /// Previews the single selected message (trashed mail isn't indexed, so it is parsed from Mail's files).
+    /// Previews the single selected message (trashed mail isn't indexed, so it is parsed from its file).
     func selectionChanged() {
         previewTask?.cancel()
         preview = nil
         guard selection.count == 1, let meta = items.first(where: { $0.id == selection.first }), let lib = app.library else { return }
         previewTask = Task {
+            if let source = app.source, !source.isDownloaded(meta.id) { try? await source.download(meta.id) }
             let parsed = await Task.detached { try? lib.source.parse(meta) }.value
             guard !Task.isCancelled else { return }
             preview = parsed
+        }
+    }
+
+    func openDraft() {
+        guard let id = selection.first else { return }
+        result = nil
+        Task {
+            do { try await app.openDraft(id) } catch { result = SearchModel.describe(error) }
         }
     }
 
@@ -109,7 +121,7 @@ struct TrashView: View {
                 .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.canvas)
         }
-        .task { model.reload() }
+        .task(id: model.revision) { model.reload() }
         .onChange(of: model.selection) { model.selectionChanged() }
     }
 
@@ -119,7 +131,12 @@ struct TrashView: View {
                 Text(model.title).font(.system(size: 26, weight: .semibold)).tracking(-0.4)
                 Text(Fmt.count(model.items.count)).font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.muted)
             }
-            if model.role != .drafts { actions }
+            if model.role == .drafts {
+                Button(L("繼續寫", "Continue Writing")) { model.openDraft() }
+                    .buttonStyle(InkButtonStyle())
+                    .disabled(model.selection.count != 1)
+                if let r = model.result { Text(r).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2) }
+            } else { actions }
         }
         .padding(.horizontal, 22)
         .padding(.top, 44)

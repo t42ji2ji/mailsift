@@ -6,7 +6,6 @@ set -euo pipefail
 cd "${0:A:h}"
 
 IDENTITY=40EE56946432E9A272F0B129ED83D5E843B5EAE8
-ENTITLEMENTS=Resources/MailSift.entitlements
 APP=build/MailSift.app
 
 swift build -c release --product MailSiftApp
@@ -22,10 +21,12 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp -R Resources/*.lproj "$APP/Contents/Resources/"
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 cp Resources/Brand/*.pdf "$APP/Contents/Resources/"
+# Google sign-in needs an OAuth client of your own (type "Desktop app"): {"client_id": "…", "client_secret": "…"}
+[[ -f Resources/google-client.json ]] && cp Resources/google-client.json "$APP/Contents/Resources/"
 
-# Inside out: the CLI first, then the bundle. Both drive Mail, so both get the Apple Events entitlement.
+# Inside out: the CLI first, then the bundle.
 if [[ "${RELEASE:-0}" == 1 ]]; then
-  SIGN=(--force --options runtime --timestamp --entitlements "$ENTITLEMENTS" -s "$IDENTITY")
+  SIGN=(--force --options runtime --timestamp -s "$IDENTITY")
   codesign "${SIGN[@]}" --identifier app.dorara.mailsift.cli "$APP/Contents/Helpers/mailsift"
   codesign "${SIGN[@]}" "$APP"
 else

@@ -385,6 +385,18 @@ final class IndexStore: @unchecked Sendable {
         }
     }
 
+    /// Inbox mail received after `date`, newest first, with its category once it has one.
+    func arrivals(after date: Date) throws -> [(meta: MessageMeta, body: String, category: String?)] {
+        try read { db in
+            var out: [(meta: MessageMeta, body: String, category: String?)] = []
+            try db.query("""
+                SELECT \(Self.metaColumns), substr(m.body, 1, 400), c.category FROM messages m LEFT JOIN categories c ON c.id = m.id
+                WHERE m.in_inbox = 1 AND m.date > ? ORDER BY m.date DESC LIMIT 500
+                """, [.double(date.timeIntervalSince1970)]) { out.append((Self.meta($0), $0.text(12), $0.isNull(13) ? nil : $0.text(13))) }
+            return out
+        }
+    }
+
     /// How many messages are in a browse box.
     func count(_ box: BrowseBox, accounts: [String]? = nil, category: String? = nil) throws -> Int {
         let (condition, args) = Self.browseCondition(box, excludingFlagged: false, isRead: nil, accounts: accounts, category: category)

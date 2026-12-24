@@ -1,15 +1,14 @@
 import Foundation
 
-/// Reads Apple Mail's local store (~/Library/Mail/V*/) and acts on mail by scripting Mail.app.
+/// Reads Apple Mail's local store (~/Library/Mail/V*/), to bring over the mail it already has.
 ///
 /// Gmail accounts keep one `messages` row per message, in All Mail; label membership (INBOX, user labels) lives in
 /// the `labels` table. Other IMAP accounts have one row per message per folder.
-public final class AppleMailSource: MailSource, @unchecked Sendable {
+public final class AppleMailSource: @unchecked Sendable {
     public let name = "Apple Mail"
 
     let libraryMail: URL
     let accountsDB: String
-    let runScript: @Sendable (String) async throws -> String
 
     private let lock = NSLock()
     private let scanLock = NSLock()
@@ -24,15 +23,12 @@ public final class AppleMailSource: MailSource, @unchecked Sendable {
 
     /// - Parameters:
     ///   - libraryMail: `~/Library/Mail`; the newest `V<n>` directory inside is used.
-    ///   - runScript: executes AppleScript source and returns its result (injectable for tests).
     let cachesRoot: URL
 
-    public init(libraryMail: URL? = nil, accountsDB: String? = nil, cachesRoot: URL? = nil,
-                runScript: (@Sendable (String) async throws -> String)? = nil) {
+    public init(libraryMail: URL? = nil, accountsDB: String? = nil, cachesRoot: URL? = nil) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         self.libraryMail = libraryMail ?? home.appendingPathComponent("Library/Mail")
         self.accountsDB = accountsDB ?? home.appendingPathComponent("Library/Accounts/Accounts4.sqlite").path
-        self.runScript = runScript ?? { try await MailScriptRunner.run($0) }
         self.cachesRoot = cachesRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MailSift/attachments", isDirectory: true)
     }
@@ -356,28 +352,6 @@ public final class AppleMailSource: MailSource, @unchecked Sendable {
         return target
     }
 
-    public func downloadAttachment(_ meta: MessageMeta, _ attachment: Attachment) async throws -> URL {
-        let db = try openIndex()
-        let boxes = try mailboxes(db)
-        var box: AppleMailbox?
-        try db.query("select mailbox from messages where ROWID = ? and deleted = 0", [meta.id]) { box = boxes[$0.int(0)] }
-        guard let box else { throw MailSourceError.messageFileMissing(meta.id) }
-        let spec = MailScript.MailboxSpec(accountUUID: box.scheme == "local" ? nil : box.accountUUID, path: box.path)
-
-        let dir = cachesRoot.appendingPathComponent("\(meta.id)/\(attachment.part)", isDirectory: true)
-        let target = dir.appendingPathComponent(MailAttachments.sanitize(attachment.filename))
-        do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch {
-            throw MailSourceError.other("Cannot save attachment: \(error.localizedDescription)")
-        }
-        // `filename` may carry an extension Mail's name lacks (added from the MIME type).
-        let names = [attachment.filename, (attachment.filename as NSString).deletingPathExtension]
-        _ = try await runScript(MailScript.saveAttachment(id: meta.id, in: spec, names: names, to: target.path))
-        guard FileManager.default.fileExists(atPath: target.path) else {
-            throw MailSourceError.other("Mail could not download \(attachment.filename)")
-        }
-        return target
-    }
-
     static func format(_ a: MIME.Address) -> String {
         a.name.isEmpty || a.name == a.address ? a.address : "\(a.name) <\(a.address)>"
     }
@@ -413,122 +387,6 @@ public final class AppleMailSource: MailSource, @unchecked Sendable {
             unsubscribe: Unsubscribe(header: root.header("list-unsubscribe"), post: root.header("list-unsubscribe-post")))
     }
 
-    // MARK: Actions
-
-    struct Located { var id: Int64; var mailbox: AppleMailbox }
-
-    public func perform(_ action: MailAction, on ids: [Int64]) async throws -> ActionReport {
-        let plan = try plan(action, ids: ids)
-        var succeeded = plan.noop
-        var failed = plan.failed
-        for job in plan.jobs {
-            for chunk in stride(from: 0, to: job.ids.count, by: 200).map({ Array(job.ids[$0..<min($0 + 200, job.ids.count)]) }) {
-                // Earlier chunks may already have changed mail, so only a permission error aborts the whole call.
-                let out: String
-                do {
-                    out = try await runScript(MailScript.script(action, ids: chunk, source: job.source, target: job.target))
-                } catch MailSourceError.automationDenied {
-                    throw MailSourceError.automationDenied
-                } catch {
-                    for id in chunk { failed[id] = error.localizedDescription }
-                    continue
-                }
-                let f = MailScript.failures(fromOutput: out)
-                for id in chunk { if let e = f[id] { failed[id] = e } else { succeeded.append(id) } }
-            }
-        }
-        return ActionReport(action: action, succeeded: succeeded, failed: failed)
-    }
-
-    struct Job: Equatable { var source: MailScript.MailboxSpec; var target: MailScript.MailboxSpec?; var ids: [Int64] }
-    struct Plan { var jobs: [Job]; var noop: [Int64]; var failed: [Int64: String] }
-
-    /// Resolves ids against the Envelope Index and groups them into scripts. No Mail.app calls.
-    public func compose(_ kind: ComposeKind, id: Int64, body: String?) async throws {
-        // A read-status plan resolves the message's mailbox without side effects.
-        guard let source = try plan(.markRead, ids: [id]).jobs.first?.source else {
-            throw MailSourceError.other("Message not found in Mail's index.")
-        }
-        _ = try await runScript(MailScript.compose(kind, id: id, source: source, body: body))
-    }
-
-    func plan(_ action: MailAction, ids: [Int64]) throws -> Plan {
-        let db = try openIndex()
-        let boxes = try mailboxes(db)
-        var located: [Int64: AppleMailbox] = [:]
-        var inInbox = Set<Int64>()   // Gmail: messages carrying the INBOX label
-        let unique = Array(NSOrderedSet(array: ids)) as! [Int64]
-        for start in stride(from: 0, to: unique.count, by: 500) {
-            let chunk = unique[start..<min(start + 500, unique.count)]
-            let list = chunk.map(String.init).joined(separator: ",")
-            try db.query("select ROWID, mailbox from messages where ROWID in (\(list)) and deleted = 0") { r in
-                if let mb = boxes[r.int(1)] { located[r.int(0)] = mb }
-            }
-            if action == .archive {
-                try db.query("select message_id, mailbox_id from labels where message_id in (\(list))") { r in
-                    if boxes[r.int(1)]?.role == .inbox { inInbox.insert(r.int(0)) }
-                }
-            }
-        }
-
-        var failed: [Int64: String] = [:]
-        var noop: [Int64] = []
-        var groups: [String: Job] = [:]
-        var order: [String] = []
-        func spec(_ mb: AppleMailbox) -> MailScript.MailboxSpec {
-            MailScript.MailboxSpec(accountUUID: mb.scheme == "local" ? nil : mb.accountUUID, path: mb.path)
-        }
-        func add(_ id: Int64, _ source: MailScript.MailboxSpec, _ target: MailScript.MailboxSpec?) {
-            let key = "\(source)|\(String(describing: target))"
-            if groups[key] == nil { groups[key] = Job(source: source, target: target, ids: []); order.append(key) }
-            groups[key]!.ids.append(id)
-        }
-        let byAccount = Dictionary(grouping: boxes.values, by: \.accountUUID)
-
-        for id in unique {
-            guard let mb = located[id] else { failed[id] = "Message not found in Mail's index."; continue }
-            switch action {
-            case .trash:
-                if mb.role == .trash { noop.append(id) } else { add(id, spec(mb), nil) }
-            case .archive:
-                let siblings = byAccount[mb.accountUUID] ?? []
-                if mb.isGmailSystem || siblings.contains(where: \.isGmailSystem) {
-                    // Gmail: archiving removes the INBOX label, i.e. moves the inbox copy to All Mail.
-                    guard inInbox.contains(id) || mb.role == .inbox else { noop.append(id); continue }
-                    guard let inbox = siblings.first(where: { $0.role == .inbox }),
-                          let all = siblings.first(where: { $0.role == .allMail }) else {
-                        failed[id] = "No INBOX or All Mail mailbox for this Gmail account."; continue
-                    }
-                    add(id, spec(inbox), spec(all))
-                } else {
-                    if mb.role == .archive { noop.append(id); continue }
-                    guard let archive = siblings.first(where: { $0.role == .archive }) else {
-                        failed[id] = "This account has no Archive mailbox."; continue
-                    }
-                    add(id, spec(mb), spec(archive))
-                }
-            case .restore:
-                // Out of Trash, or out of Spam ("not junk"): back to the account's INBOX.
-                guard mb.role == .trash || mb.role == .spam else { noop.append(id); continue }
-                guard let inbox = (byAccount[mb.accountUUID] ?? []).first(where: { $0.role == .inbox }) else {
-                    failed[id] = "This account has no INBOX mailbox."; continue
-                }
-                add(id, spec(mb), spec(inbox))
-            case .junk:
-                if mb.role == .spam { noop.append(id); continue }
-                guard let spam = (byAccount[mb.accountUUID] ?? []).first(where: { $0.role == .spam }) else {
-                    failed[id] = "This account has no Spam mailbox."; continue
-                }
-                add(id, spec(mb), spec(spam))
-            case .deletePermanently:
-                guard mb.role == .trash else { failed[id] = "Only mail in Trash can be deleted permanently."; continue }
-                add(id, spec(mb), nil)
-            case .markRead, .markUnread, .flag, .unflag:
-                add(id, spec(mb), nil)
-            }
-        }
-        return Plan(jobs: order.map { groups[$0]! }, noop: noop, failed: failed)
-    }
 }
 
 /// .emlx: a decimal byte count line, that many bytes of RFC 822 message, then an Apple plist.
