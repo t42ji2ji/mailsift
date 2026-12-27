@@ -321,9 +321,8 @@ final class AgentModel {
 
     /// Apps started from Finder get a minimal PATH; ask the login shell, then the usual install locations
     /// (`~/.local/bin` is often only added in .zshrc, which a non-interactive login shell skips).
-    func resolveBackends() async {
-        guard !resolved else { return }
-        let found = await Task.detached { () -> [AgentBackend: Launcher] in
+    nonisolated static func findLaunchers() async -> [AgentBackend: Launcher] {
+        await Task.detached { () -> [AgentBackend: Launcher] in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")
             p.arguments = ["-lc", "command -v claude; command -v codex; print -r -- $PATH"]
@@ -353,7 +352,11 @@ final class AgentModel {
             }
             return result
         }.value
-        launchers = found
+    }
+
+    func resolveBackends() async {
+        guard !resolved else { return }
+        launchers = await Self.findLaunchers()
         resolved = true
     }
 

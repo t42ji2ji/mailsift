@@ -111,6 +111,7 @@ private struct NotificationSettings: View {
     let app: AppModel
     let search: SearchModel
     @State private var atLogin = SMAppService.mainApp.status == .enabled
+    @State private var claudeMissing = false
 
     var body: some View {
         @Bindable var notifier = app.notifier
@@ -137,6 +138,26 @@ private struct NotificationSettings: View {
                         .font(.system(size: 13))
                     }
                 }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        BrandLogo(backend: .claude, size: 13)
+                        Text(L("用 Claude 整理成一句中文重點", "Sum up in one line with Claude")).font(.system(size: 13, weight: .medium))
+                    }
+                    Text(L("勾選的帳號，新信內容會透過你的 Claude Code 送到 Anthropic。驗證碼和登入通知不會送出。", "For the accounts you tick, new mail goes to Anthropic through your Claude Code. Verification codes and sign-in alerts are never sent."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(app.accountStates.keys.sorted(), id: \.self) { email in
+                        Toggle(email, isOn: Binding(get: { notifier.summarized.contains(email) }, set: { on in
+                            if on { notifier.summarized.insert(email) } else { notifier.summarized.remove(email) }
+                        }))
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 13))
+                    }
+                    if claudeMissing, !notifier.summarized.isEmpty {
+                        Text(AgentModel.missing(.claude)).font(.system(size: 12)).foregroundStyle(Theme.flag)
+                    }
+                }
             }
             Toggle(isOn: Binding(get: { atLogin }, set: { on in
                 if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
@@ -145,6 +166,7 @@ private struct NotificationSettings: View {
                 .toggleStyle(.switch)
         }
         .task { await notifier.refreshPermission() }
+        .task { claudeMissing = await AgentModel.findLaunchers()[.claude] == nil }
     }
 }
 

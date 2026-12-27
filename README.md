@@ -18,7 +18,7 @@ A Gmail app for your Mac that finds mail by meaning.
 
 **Your mailbox, faster.** Inbox, Flagged, Archive, Trash and Spam, grouped by date. Keyboard on the list: `j`/`k` to move, `e` archive, `#` trash, `s` flag, `u` read/unread, `r`/`R` reply, `f` forward. Write and send in MailSift; a sent message can be taken back for a few seconds.
 
-**New mail as it arrives.** MailSift stays connected to Gmail and keeps running with its window closed. Notifications follow your categories: newsletters, promotions and dev mail stay quiet unless you turn them on.
+**New mail as it arrives.** MailSift stays connected to Gmail and keeps running with its window closed. Notifications follow your categories: newsletters, promotions and dev mail stay quiet unless you turn them on. If you like, your own Claude Code can sum up each one in a line, in your language.
 
 **Sorted by topic.** Every message is labelled on your Mac by what it's for: work, people, transactions, notifications, dev, newsletters, promotions. Pick a topic above the list to see only that kind of mail. Reorder or hide topics, or add your own with a one-line description, in Settings.
 
@@ -39,7 +39,7 @@ Sign in with Google in your browser; a Workspace admin may have to allow MailSif
 
 ## Privacy
 
-Your mail is stored, indexed and searched on your Mac, and your Google login is kept in the macOS Keychain. MailSift has no server: it talks to Gmail directly. Apart from that it goes online only to download the search model from Hugging Face; to fetch sender pictures; and when you use the AI panel: then the messages the agent reads go to Anthropic or OpenAI through your own Claude Code or Codex. A sender's picture is looked up once and kept on your Mac: a hash of the address goes to Gravatar, the sender's domain to DNS for its BIMI logo, and the sender's own website is asked for its icon. Turning off remote content in Settings stops these lookups.
+Your mail is stored, indexed and searched on your Mac, and your Google login is kept in the macOS Keychain. MailSift has no server: it talks to Gmail directly. Apart from that it goes online only to download the search model from Hugging Face; to fetch sender pictures; when you use the AI panel: then the messages the agent reads go to Anthropic or OpenAI through your own Claude Code or Codex; and, for accounts where you turn on notification summaries (off by default), to send new mail to Anthropic through your own Claude Code, leaving out verification codes and sign-in alerts. A sender's picture is looked up once and kept on your Mac: a hash of the address goes to Gravatar, the sender's domain to DNS for its BIMI logo, and the sender's own website is asked for its icon. Turning off remote content in Settings stops these lookups.
 
 ## Build from source
 

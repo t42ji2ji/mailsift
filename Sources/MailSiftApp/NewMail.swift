@@ -3,6 +3,7 @@ import MailCore
 import Observation
 import ServiceManagement
 import UserNotifications
+import os
 
 /// Posts a notification for each new unread message in the inbox, leaving out the categories turned off in Settings.
 @MainActor @Observable
@@ -17,10 +18,16 @@ final class NewMailNotifier {
     var muted = Set(UserDefaults.standard.stringArray(forKey: "notifyMuted") ?? ["newsletter", "promo", "dev"]) {
         didSet { UserDefaults.standard.set(Array(muted), forKey: "notifyMuted") }
     }
+    /// Accounts whose notifications Claude sums up in one line.
+    var summarized = Set(UserDefaults.standard.stringArray(forKey: "notifySummarized") ?? []) {
+        didSet { UserDefaults.standard.set(Array(summarized), forKey: "notifySummarized") }
+    }
     /// Notifications are turned off for MailSift in System Settings.
     private(set) var denied = false
 
+    private nonisolated static let log = Logger(subsystem: "app.dorara.mailsift", category: "notify")
     @ObservationIgnored private var library: MailLibrary?
+    @ObservationIgnored private var claude: AgentModel.Launcher?
     /// Messages already dealt with, by time and sender: a moved message can come back under another id.
     @ObservationIgnored private var seen = Set(UserDefaults.standard.stringArray(forKey: "notifySeen") ?? [])
     /// Mail from before notifications existed stays quiet.
@@ -58,7 +65,7 @@ final class NewMailNotifier {
         Task {
             let arrivals = await Task.detached(priority: .utility) { library.arrivals(after: from) }.value
             let hidden = Set(UserDefaults.standard.stringArray(forKey: "hiddenAccounts") ?? [])
-            var show: [(meta: MessageMeta, snippet: String)] = []
+            var show: [Arrival] = []
             var keys = Set<String>()
             var unlabelled = false
             for a in arrivals {
@@ -73,7 +80,7 @@ final class NewMailNotifier {
                 }
                 waiting[key] = nil
                 seen.insert(key)
-                if wanted, !(a.category.map(muted.contains) ?? false) { show.append((a.meta, a.snippet)) }
+                if wanted, !(a.category.map(muted.contains) ?? false) { show.append(a) }
             }
             seen.formIntersection(keys)
             UserDefaults.standard.set(Array(seen), forKey: "notifySeen")
@@ -89,23 +96,65 @@ final class NewMailNotifier {
         }
     }
 
-    private func post(_ mail: [(meta: MessageMeta, snippet: String)]) {
-        let center = UNUserNotificationCenter.current()
+    private typealias Arrival = (meta: MessageMeta, snippet: String, category: String?)
+
+    private func post(_ mail: [Arrival]) {
         // A pile, such as after a night's sleep, comes as one notification.
         if mail.count > 4 {
             let content = UNMutableNotificationContent()
             content.title = L("\(mail.count) 封新信", "\(mail.count) New Messages")
             content.body = mail.prefix(3).map { "\(Fmt.sender($0.meta))：\($0.meta.subject)" }.joined(separator: "\n")
-            center.add(UNNotificationRequest(identifier: "pile", content: content, trigger: nil))
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "pile", content: content, trigger: nil))
             return
         }
         for m in mail.reversed() {
-            let content = UNMutableNotificationContent()
-            content.title = Fmt.sender(m.meta)
-            content.subtitle = m.meta.subject.isEmpty ? L("（無主旨）", "(No Subject)") : m.meta.subject
-            content.body = m.snippet
-            center.add(UNNotificationRequest(identifier: String(m.meta.id), content: content, trigger: nil))
+            // Mail without a category could be a sign-in code, so it stays here too.
+            guard summarized.contains(m.meta.mailbox.account), let category = m.category, category != MailCategory.notifications.id else {
+                add(m.meta, body: m.snippet)
+                continue
+            }
+            Task {
+                let summary = await summary(of: m.meta)
+                // Read while Claude was writing.
+                if let library, await Task.detached(operation: { (try? library.message(id: m.meta.id))?.meta.isRead }).value == true { return }
+                add(m.meta, body: summary ?? m.snippet)
+            }
         }
+    }
+
+    private func add(_ meta: MessageMeta, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = Fmt.sender(meta)
+        content.subtitle = meta.subject.isEmpty ? L("（無主旨）", "(No Subject)") : meta.subject
+        content.body = body
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: String(meta.id), content: content, trigger: nil))
+    }
+
+    /// Nil when the message shouldn't leave the Mac or Claude didn't answer in time; the notification then shows how the mail starts.
+    private func summary(of meta: MessageMeta) async -> String? {
+        guard let library else { return nil }
+        if claude == nil { claude = await AgentModel.findLaunchers()[.claude] }
+        guard let claude else {
+            Self.log.error("summary: Claude Code not found")
+            return nil
+        }
+        let english = AppLanguage.english, workDir = AgentModel.workDir
+        return await Task.detached {
+            let start = Date()
+            do {
+                let message = try library.message(id: meta.id)
+                guard !MailSummary.isSecret(subject: message.meta.subject, body: message.bodyText) else {
+                    Self.log.notice("summary: kept on this Mac")
+                    return nil
+                }
+                let line = try MailSummary.make(message, english: english, executable: claude.executable, path: claude.path, workDir: workDir)
+                Self.log.notice("summary: done in \(Date().timeIntervalSince(start), format: .fixed(precision: 1)) s")
+                return line
+            } catch {
+                Self.log.error("summary: \(String(describing: error), privacy: .public) after \(Date().timeIntervalSince(start), format: .fixed(precision: 1)) s")
+                return nil
+            }
+        }.value
     }
 
     /// Takes back notifications for mail read, archived or deleted since, here or on another device.
