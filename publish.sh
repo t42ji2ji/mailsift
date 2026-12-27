@@ -6,6 +6,7 @@ set -e
 cd "${0:A:h}"
 VERSION=$1 NOTES=${2:A}
 [ -n "$VERSION" ] && [ -f "$NOTES" ] || { echo "usage: ./publish.sh <version> <notes.md>"; exit 1 }
+[ -f Resources/google-client.json ] || { echo "缺 Resources/google-client.json：沒有它，下載版登入不了 Google"; exit 1 }
 git fetch -q && [ "$(git rev-parse HEAD)" = "$(git rev-parse @{u})" ] || { echo "main 跟 origin 不同步，先 pull／push"; exit 1 }
 
 BUILD=$(( $(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" Resources/Info.plist) + 1 ))
@@ -22,6 +23,8 @@ git push -q origin main v$VERSION
 W=$(mktemp -d)/mailsift
 git worktree add -q $W v$VERSION
 trap "git worktree remove --force $W" EXIT
+# Google 登入憑證不在 git 裡，副本不會有；644 讓同一台 Mac 的其他帳號也讀得到
+install -m 644 Resources/google-client.json $W/Resources/
 $W/release.sh
 gh release create v$VERSION $W/build/MailSift-$VERSION.dmg --title "MailSift $VERSION" --notes-file $NOTES
 
