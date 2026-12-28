@@ -5,7 +5,7 @@ import Network
 import Observation
 import os
 
-/// App-wide state: Gmail accounts, library, background sync + model load + embedding. Views only read this.
+/// App-wide state: Gmail accounts, library and background sync. Views only read this.
 @MainActor @Observable
 final class AppModel {
     enum Readiness {
@@ -17,16 +17,8 @@ final class AppModel {
         case ready
     }
 
-    enum ModelState {
-        case notLoaded
-        case loading(file: String, bytes: Int64)
-        case loaded
-        case failed(String)
-    }
-
     private(set) var readiness: Readiness = .checking
-    private(set) var model: ModelState = .notLoaded
-    private(set) var status = IndexStatus(phase: .idle, totalMessages: 0, keywordIndexed: 0, vectorIndexed: 0)
+    private(set) var status = IndexStatus(phase: .idle, totalMessages: 0, keywordIndexed: 0)
     private(set) var library: MailLibrary?
     private(set) var source: GmailSource?
     /// Each Gmail account's connection.
@@ -45,10 +37,7 @@ final class AppModel {
     @ObservationIgnored private var indexing = false
     /// Mail changed while an index run was going; run again when it ends.
     @ObservationIgnored private var changedWhileIndexing = false
-    /// A run synced while the model was still loading and left embedding for later.
-    @ObservationIgnored private var embedDeferred = false
     @ObservationIgnored private var indexTask: Task<Void, Never>?
-    @ObservationIgnored private var modelTask: Task<CoreMLEmbedder?, Never>?
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let network = NWPathMonitor()
     /// Keeps App Nap from stretching the sync's timers while the window is closed.
@@ -74,12 +63,11 @@ final class AppModel {
     private func open(_ source: GmailSource) {
         guard library == nil else { return }
         do {
-            let lib = try MailLibrary(source: source, embedder: nil, databaseURL: databaseURL)
+            let lib = try MailLibrary(source: source, databaseURL: databaseURL)
             library = lib
-            SearchService.serve(lib)
+            ActionService.serve(lib)
             status = lib.status()
             readiness = .ready
-            loadModel()
             runIndex(lib)
             source.start(onChange: { Task { @MainActor in self.mailChanged(lib) } },
                          onState: { email, state in Task { @MainActor in self.accountStates[email] = state } })
@@ -169,7 +157,7 @@ final class AppModel {
 
     // MARK: Index
 
-    /// Cancels the running sync/embedding and starts over (both resume where they stopped).
+    /// Cancels the running sync and starts over (it resumes where it stopped).
     func resync() {
         guard let lib = library else { return }
         runIndex(lib, force: true)
@@ -181,10 +169,8 @@ final class AppModel {
         resync()
     }
 
-    /// New mail goes ahead of embedding, which can run for many minutes: the run stops after its current batch and
-    /// the restart syncs, then carries on embedding.
     private func mailChanged(_ lib: MailLibrary) {
-        if !indexing || status.phase == .embedding { runIndex(lib) } else { changedWhileIndexing = true }
+        if !indexing { runIndex(lib) } else { changedWhileIndexing = true }
     }
 
     /// Called after actions that change the index outside sync (trash).
@@ -192,29 +178,6 @@ final class AppModel {
         if let library { status = library.status() }
     }
 
-    private func loadModel() {
-        model = .loading(file: "", bytes: 0)
-        // The download callback fires per chunk; publish only on a new file or every ~1 MB.
-        let throttle = ProgressThrottle()
-        modelTask = Task {
-            do {
-                let embedder = try await CoreMLEmbedder.load { file, bytes in
-                    guard throttle.shouldReport(file: file, bytes: bytes) else { return }
-                    Task { @MainActor in
-                        if case .loading = self.model { self.model = .loading(file: file, bytes: bytes) }
-                    }
-                }
-                model = .loaded
-                if let library { mailChanged(library) }
-                return embedder
-            } catch {
-                model = .failed(error.localizedDescription)
-                return nil
-            }
-        }
-    }
-
-    /// Sync first (keyword search), then embed once both sync and the model are done.
     /// `MailLibrary` refuses overlapping index runs, so the previous run is cancelled and awaited first.
     private func runIndex(_ lib: MailLibrary, force: Bool = false) {
         let previous = indexTask
@@ -239,40 +202,10 @@ final class AppModel {
             }
             do {
                 changed = try await lib.sync(force: force, progress: report)
-                guard changed || embedDeferred else { return }
-                // New mail is listable now; don't hold the lists until embedding finishes.
-                if changed { indexRevision += 1 }
-                notifier.check()
-                // Syncs don't wait for the model (minutes when the system recompiles it); once loaded it starts a run
-                // that embeds what came in meanwhile.
-                guard case .loaded = model, let embedder = await modelTask?.value else {
-                    if case .loading = model { embedDeferred = true }
-                    return
-                }
-                changed = true
-                lib.setEmbedder(embedder)
-                embedDeferred = true  // stays set if this run is cancelled, so the next one finishes the work
-                try await lib.embedPending(progress: report)
-                embedDeferred = false
             } catch {
                 // Status already carries the failure or cancellation.
             }
             status = lib.status()
         }
-    }
-}
-
-private final class ProgressThrottle: @unchecked Sendable {
-    private let lock = NSLock()
-    private var file = ""
-    private var bytes: Int64 = 0
-
-    func shouldReport(file: String, bytes: Int64) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard file != self.file || bytes - self.bytes >= 1 << 20 || bytes < self.bytes else { return false }
-        self.file = file
-        self.bytes = bytes
-        return true
     }
 }

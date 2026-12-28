@@ -13,7 +13,8 @@ public enum MailSummary {
     /// Codes, sign-in links and sign-in alerts: these never leave the Mac.
     public static func isSecret(subject: String, body: String) -> Bool {
         let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
-        return subject.range(of: #"登入|登錄|密碼|驗證|sign[- ]?in\b|log[- ]?in\b|password|verify|verification|ログイン|パスワード|認証"#, options: options) != nil
+        return CategoryRules.security.matches(subject)
+            || subject.range(of: #"ログイン|パスワード|認証"#, options: options) != nil
             || (subject + "\n" + body).range(of: #"驗證碼|验证码|認證碼|動態密碼|一次性密碼|重設密碼|密碼重設|重置密碼|\bOTP\b|(verification|security|confirmation|login|log-in|sign-in|access|one-time) code|one-time pass|passcode|magic link|(sign|log)[- ]?in link|reset (your |the )?password|password reset|(認証|確認)(コード|番号)|ワンタイム"#, options: options) != nil
     }
 

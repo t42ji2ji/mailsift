@@ -40,19 +40,8 @@ enum Fmt {
         switch p {
         case .idle: L("閒置", "Idle")
         case .syncing: L("同步中", "Syncing")
-        case .embedding: L("建立語意索引中", "Building semantic index")
         case .done: L("完成", "Done")
         case .failed: L("失敗", "Failed")
-        }
-    }
-
-    static func model(_ m: AppModel.ModelState) -> String {
-        switch m {
-        case .notLoaded: L("未載入", "Not loaded")
-        case .loading(let file, let bytes):
-            file.isEmpty ? L("載入中", "Loading") : L("載入中 \(file) \(bytes > 0 ? Fmt.bytes(bytes) : "")", "Loading \(file) \(bytes > 0 ? Fmt.bytes(bytes) : "")")
-        case .loaded: L("已載入", "Loaded")
-        case .failed(let e): L("載入失敗：\(e)", "Failed to load: \(e)")
         }
     }
 }

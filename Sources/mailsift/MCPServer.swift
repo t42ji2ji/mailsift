@@ -7,17 +7,16 @@ import MailCore
 /// changes nothing: the app shows the proposal and performs it after the user confirms.
 final class MCPServer {
     let library: MailLibrary
-    /// Loads this process's own model; started only when the app cannot answer a search.
-    let loadModel: () -> Task<Void, Never>
-    private lazy var modelReady = loadModel()
-    init(library: MailLibrary, loadModel: @escaping () -> Task<Void, Never>) {
-        self.library = library
-        self.loadModel = loadModel
-    }
+    init(library: MailLibrary) { self.library = library }
 
     static let tools: [[String: Any]] = [
-        tool("search_mail", "Search the user's mail by meaning and keywords. Rows as in list_recent.",
-             ["query": str("What to look for, in any language"), "limit": int("Max results (default 20)"),
+        tool("search_mail", """
+            Search the user's mail by keyword: subject, sender and body. Mail holding any of the words is found, best \
+            match first; common Chinese and English mail words (帳單, invoice) also find each other. Use the few words \
+            the mail itself would contain, not a description of it, and try other words or the other language when \
+            nothing fits. Rows as in list_recent.
+            """,
+             ["query": str("A few words, e.g. supabase invoice"), "limit": int("Max results (default 20)"),
               "account": str("Only this account email"), "sender": str("Sender address or name contains"),
               "after": str("YYYY-MM-DD"), "before": str("YYYY-MM-DD")], required: ["query"]),
         tool("list_recent", """
@@ -81,14 +80,14 @@ final class MCPServer {
               "reason": str("One short sentence: why")], required: ["on", "reason"]),
         tool("propose_category", """
             Propose adding or changing a topic category: the chips over the user's mail list (工作, 交易, 通知…). Custom \
-            categories are found by comparing mail against their description, so write words that really appear in that \
-            mail: typical subjects, sender organisations, service names, in Chinese and English, and avoid words other \
-            categories share (通知, 更新). A name not in use adds a category; an existing custom name replaces its \
-            description; rename gives it a new name; built-in ones can only be hidden or shown. remove deletes a custom \
-            one. Applying relabels all mail once. Does not change mail.
+            categories hold mail whose sender (name or address) or subject contains any of their words, and win over the \
+            built-in ones, which follow fixed rules. Take the words from real mail: sender domains, service names, \
+            typical subjects, in Chinese and English, and avoid words other mail shares (通知, 更新). A name not in use \
+            adds a category; an existing custom name replaces its words; rename gives it a new name; built-in ones can \
+            only be hidden or shown. remove deletes a custom one. Applying relabels all mail once. Does not change mail.
             """,
              ["name": str("Category name, existing or new, in the user's language"),
-              "description": str("For a new or custom category: what mail it holds, as described above"),
+              "description": str("For a new or custom category: its words, separated by commas, e.g. kkday.com, agoda, 訂房, itinerary"),
               "rename": str("New name for an existing custom category"),
               "hidden": bool("true: hide its chip (mail is still labelled); false: show it"),
               "remove": bool("true: delete this custom category"),
@@ -96,7 +95,7 @@ final class MCPServer {
         tool("draft_reply", "Show the user a reply draft for one message. Does not send: the user edits it, opens it in a compose window and sends it.",
              ["id": int("Message id to reply to"), "body": str("The reply text only: no subject, no greeting quote of the original"),
               "reply_all": ["type": "boolean", "description": "Reply to all recipients (default false)"]], required: ["id", "body"]),
-        tool("index_status", "How much mail is indexed (keyword and semantic).", [:], required: []),
+        tool("index_status", "How much mail is indexed.", [:], required: []),
     ]
 
     static let recentWindow = 2000
@@ -161,10 +160,7 @@ final class MCPServer {
             f.dateFormat = "yyyy-MM-dd"
             let filter = SearchFilter(account: a["account"] as? String, sender: a["sender"] as? String,
                                       after: (a["after"] as? String).flatMap(f.date), before: (a["before"] as? String).flatMap(f.date))
-            let query = a["query"] as? String ?? "", limit = a["limit"] as? Int ?? 20
-            if let hits = SearchService.search(query, filter: filter, limit: limit) { return encode(rows(hits)) }
-            await modelReady.value
-            return encode(rows(try await library.search(query, filter: filter, limit: limit)))
+            return encode(rows(try await library.search(a["query"] as? String ?? "", filter: filter, limit: a["limit"] as? Int ?? 20)))
         case "list_recent":
             let f = DateFormatter()
             f.dateFormat = "yyyy-MM-dd"
@@ -227,7 +223,7 @@ final class MCPServer {
         case "perform_action":
             let ids = (a["ids"] as? [Int] ?? []).map(Int64.init)
             guard !ids.isEmpty else { throw MailSourceError.other("ids is empty") }
-            guard let report = SearchService.perform(try parseAction(a["action"]), ids: ids) else {
+            guard let report = ActionService.perform(try parseAction(a["action"]), ids: ids) else {
                 throw MailSourceError.other("MailSift has to be open to change mail. Ask the user to open it.")
             }
             return encode(report)

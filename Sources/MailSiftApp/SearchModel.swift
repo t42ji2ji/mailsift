@@ -129,8 +129,8 @@ final class SearchModel {
     /// Saves categories edited in Settings; a hidden category stops narrowing the list.
     func saveCategories(_ edited: [MailCategory]) {
         guard let lib = app.library else { return }
-        let relabel = edited.filter { !$0.description.isEmpty }.map { [$0.id, $0.description] }
-            != categories.filter { !$0.description.isEmpty }.map { [$0.id, $0.description] }
+        let relabel = edited.filter { !$0.isBuiltIn }.map { [$0.id, $0.description] }
+            != categories.filter { !$0.isBuiltIn }.map { [$0.id, $0.description] }
         try? lib.saveCategories(edited)
         categories = lib.categories()
         if let category, categories.first(where: { $0.id == category })?.hidden != false { self.category = nil }

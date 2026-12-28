@@ -61,7 +61,7 @@ struct SearchView: View {
     private var searchBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted)
-            IMESearchField(prompt: L("用一句話描述你要找的信", "Describe the mail you’re looking for"), clearToken: clearToken, onEdit: { hasText = $0 }) { model.submit($0) }
+            IMESearchField(prompt: L("搜尋信件", "Search mail"), clearToken: clearToken, onEdit: { hasText = $0 }) { model.submit($0) }
                 .frame(height: 22)
             Spinner(app: app, model: model)
             if hasText {
@@ -102,12 +102,12 @@ struct SearchView: View {
         } else if model.query.isEmpty {
             // Inbox is the bottom layer and never leaves; other boxes slide in over it and back out.
             ZStack {
-                HitList(model: model, sections: inboxSections, showMatch: false, active: model.box == .inbox)
+                HitList(model: model, sections: inboxSections, isSearch: false, active: model.box == .inbox)
                     .animation(.easeInOut(duration: 0.25), value: model.unread.map(\.id))
                 if model.box != .inbox {
                     VStack(spacing: 0) {
                         backRow
-                        HitList(model: model, sections: DateSection.group(model.recent, fold: model.box == .unread), showMatch: false)
+                        HitList(model: model, sections: DateSection.group(model.recent, fold: model.box == .unread), isSearch: false)
                     }
                     .background(Theme.paper)
                     .id(model.box)
@@ -122,7 +122,7 @@ struct SearchView: View {
                 sortRow
                 HitList(model: model, sections: model.newestFirst
                     ? DateSection.group(model.hits.sorted { $0.meta.date > $1.meta.date }, fold: true)
-                    : [DateSection(title: "", hits: model.hits, fold: true)], showMatch: true)
+                    : [DateSection(title: "", hits: model.hits, fold: true)], isSearch: true)
             }
         }
     }
@@ -295,7 +295,7 @@ struct DateSection: Identifiable {
 private struct HitList: View {
     @Bindable var model: SearchModel
     let sections: [DateSection]
-    let showMatch: Bool
+    let isSearch: Bool
     /// False while covered by another box: it keeps its place but takes no focus or keys.
     var active = true
     @FocusState private var focused: Bool
@@ -326,7 +326,7 @@ private struct HitList: View {
     private func entries(_ section: DateSection) -> [Entry] {
         guard section.fold else { return section.hits.map(Entry.one) }
         // The user's fold rules are for unread mail; search results fold only by sender and subject.
-        let rules = showMatch ? [] : model.foldRules
+        let rules = isSearch ? [] : model.foldRules
         // In search results subjects fold when they differ only in numbers (對帳單 2026年09月, receipt #2901-…) or in a
         // character or two (您的／你的 Apple 收據): the same mail, reworded over the years.
         var seen: [String: [String]] = [:]  // sender → subjects that start a group
@@ -335,7 +335,7 @@ private struct HitList: View {
             let m = hit.meta
             if let rule = rules.first(where: { $0.matches(m) }) { keys[hit.id] = "rule:\(rule.id)"; continue }
             let sender = Self.foldSender(m.senderAddress)
-            guard showMatch else {
+            guard isSearch else {
                 // Unread: a company's automated mail from one day folds whatever the subject (OKX: deposit received,
                 // purchase done, transfer on its way); people's mail folds only by subject. TestFlight's build notices
                 // stay apart from Apple's other mail, which they would bury.
@@ -361,7 +361,7 @@ private struct HitList: View {
             guard let group = members[k], group.count > 1 else { return .one(hit) }
             let name = rules.first { "rule:\($0.id)" == k }?.name
             // A search group stands where its best match ranks and opens newest first.
-            let shown = showMatch ? group.sorted { $0.meta.date > $1.meta.date } : group
+            let shown = isSearch ? group.sorted { $0.meta.date > $1.meta.date } : group
             return placed.insert(k).inserted ? .group(k, shown, name: name) : nil
         }
     }
@@ -407,7 +407,7 @@ private struct HitList: View {
                             switch entry {
                             case .one(let hit): row(section, hit)
                             case .group(let key, let hits, let name):
-                                GroupRow(hits: hits, name: name, terms: showMatch ? model.terms : [], open: expanded.contains(key)) {
+                                GroupRow(hits: hits, name: name, terms: isSearch ? model.terms : [], open: expanded.contains(key)) {
                                     withAnimation(.easeOut(duration: 0.2)) {
                                         if expanded.remove(key) == nil { expanded.insert(key) }
                                     }
@@ -425,7 +425,7 @@ private struct HitList: View {
                             showAll(section, opens: more.opens)
                         }
                     }
-                    if !showMatch { Color.clear.frame(height: 1).onAppear { model.loadMore() } }
+                    if !isSearch { Color.clear.frame(height: 1).onAppear { model.loadMore() } }
                 }
                 .overlayScroller()
                 .padding(.horizontal, 8)
@@ -442,7 +442,7 @@ private struct HitList: View {
     }
 
     private func row(_ section: DateSection, _ hit: SearchHit) -> some View {
-        HitRow(hit: hit, selected: model.selection == hit.id, showMatch: showMatch, terms: showMatch ? model.terms : [])
+        HitRow(hit: hit, selected: model.selection == hit.id, terms: isSearch ? model.terms : [])
             .leaving(leaving.contains(hit.id))
             .id(rowID(section, hit))
             .onTapGesture {
@@ -456,7 +456,7 @@ private struct HitList: View {
         HStack(alignment: .firstTextBaseline) {
             Eyebrow(section.title)
             Spacer()
-            if !showMatch {
+            if !isSearch {
                 Text(Fmt.count(section.count)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.faint)
             }
             // The unread section's rows on screen: single messages and opened groups, not closed groups or the rest.
@@ -630,7 +630,6 @@ struct Message: View {
 private struct HitRow: View {
     let hit: SearchHit
     let selected: Bool
-    let showMatch: Bool
     var terms: [String] = []
     @State private var hovering = false
 
@@ -663,7 +662,6 @@ private struct HitRow: View {
                         .foregroundStyle(Theme.muted)
                         .lineLimit(2)
                     Spacer(minLength: 0)
-                    if showMatch { MatchMark(match: hit.match) }
                 }
             }
         }
@@ -759,23 +757,5 @@ private struct MarkAllRead: View {
         .onHover { hovering = $0 }
         .pointerStyle(.link)
         .help(L("這 \(count) 封都標為已讀", count == 1 ? "Mark this message as read" : "Mark these \(count) messages as read"))
-    }
-}
-
-/// How a hit was found: ● semantic, ○ keyword, ◐ both.
-private struct MatchMark: View {
-    let match: SearchHit.Match
-
-    var body: some View {
-        let (symbol, help): (String, String) = switch match {
-        case .both: ("circle.lefthalf.filled", L("語意＋關鍵字", "Semantic + keyword"))
-        case .semantic: ("circle.fill", L("語意", "Semantic"))
-        case .keyword: ("circle", L("關鍵字", "Keyword"))
-        }
-        Image(systemName: symbol)
-            .font(.system(size: 8))
-            .foregroundStyle(Theme.faint)
-            .padding(.top, 3)
-            .help(help)
     }
 }

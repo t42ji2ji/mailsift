@@ -227,39 +227,28 @@ public struct MailTraits: Codable, Sendable {
     public var lastFromMe: Bool
 }
 
-/// Turns text into L2-normalized vectors. Documents and queries use different task prefixes.
-public protocol TextEmbedder: Sendable {
-    var dimension: Int { get }
-    func embedDocuments(_ docs: [(title: String, body: String)]) async throws -> [[Float]]
-    func embedQuery(_ query: String) async throws -> [Float]
-}
-
 // MARK: - Library facade (implemented in MailLibrary.swift)
 
 public struct IndexStatus: Codable, Sendable {
-    public enum Phase: String, Codable, Sendable { case idle, syncing, embedding, done, failed }
+    public enum Phase: String, Codable, Sendable { case idle, syncing, done, failed }
     public var phase: Phase
     public var totalMessages: Int      // searchable messages known to the source
     public var keywordIndexed: Int     // parsed into full-text index
-    public var vectorIndexed: Int      // have embeddings
     public var message: String?        // error or note
 
-    public init(phase: Phase, totalMessages: Int, keywordIndexed: Int, vectorIndexed: Int, message: String? = nil) {
+    public init(phase: Phase, totalMessages: Int, keywordIndexed: Int, message: String? = nil) {
         self.phase = phase; self.totalMessages = totalMessages; self.keywordIndexed = keywordIndexed
-        self.vectorIndexed = vectorIndexed; self.message = message
+        self.message = message
     }
 }
 
 public struct SearchHit: Codable, Sendable, Identifiable {
-    public enum Match: String, Codable, Sendable { case semantic, keyword, both }
     public var meta: MessageMeta
     public var snippet: String
-    public var score: Double
-    public var match: Match
     public var id: Int64 { meta.id }
 
-    public init(meta: MessageMeta, snippet: String, score: Double, match: Match) {
-        self.meta = meta; self.snippet = snippet; self.score = score; self.match = match
+    public init(meta: MessageMeta, snippet: String) {
+        self.meta = meta; self.snippet = snippet
     }
 }
 

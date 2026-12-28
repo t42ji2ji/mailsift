@@ -8,7 +8,7 @@ let usage = """
     usage: mailsift <command> [options]
 
       status                         index progress
-      index [--keyword-only]         sync new/removed mail, then embed (downloads the model on first run)
+      index                          sync new/removed mail
       search <query> [--limit N] [--account A] [--sender S] [--after YYYY-MM-DD] [--before YYYY-MM-DD]
       show <id>                      full message
       senders [--account A] [--limit N]
@@ -30,7 +30,7 @@ struct Args {
             let a = argv[i]
             if a.hasPrefix("--") {
                 let key = String(a.dropFirst(2))
-                if ["json", "yes", "keyword-only"].contains(key) {
+                if ["json", "yes"].contains(key) {
                     flags.insert(key)
                 } else if i + 1 < argv.count {
                     options[key] = argv[i + 1]
@@ -85,29 +85,17 @@ func pad(_ s: String, _ width: Int) -> String {
 
 func clip(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n - 1)) + "…" : s }
 
-/// The model is only loaded when it is already on disk, except for `index`, which downloads it.
-func modelInstalled() -> Bool {
-    if ProcessInfo.processInfo.environment["EMBEDDINGGEMMA2_MODEL_DIR"] != nil { return true }
-    let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("MailSift/Models/embeddinggemma-2-coreml/EmbeddingGemma2Text.mlmodelc")
-    return FileManager.default.fileExists(atPath: dir.path)
-}
-
-func openLibrary(json: Bool, loadModel: Bool) async -> MailLibrary {
+func openLibrary(json: Bool) -> MailLibrary {
     guard let source = try? GmailSource(), !source.isEmpty else { fail("No mail yet. Open MailSift and sign in first.", json: json) }
-    var embedder: TextEmbedder?
-    if loadModel {
-        embedder = try? await CoreMLEmbedder.load()
-    }
     do {
-        return try MailLibrary(source: source, embedder: embedder)
+        return try MailLibrary(source: source)
     } catch {
         fail(error.localizedDescription, json: json)
     }
 }
 
 func describe(_ s: IndexStatus) -> String {
-    var line = "\(s.phase.rawValue): \(s.keywordIndexed)/\(s.totalMessages) keyword, \(s.vectorIndexed) vectors"
+    var line = "\(s.phase.rawValue): \(s.keywordIndexed)/\(s.totalMessages) messages"
     if let m = s.message { line += " (\(m))" }
     return line
 }
@@ -121,27 +109,18 @@ let json = args.json
 
 switch command {
 case "status":
-    let lib = await openLibrary(json: json, loadModel: false)
+    let lib = openLibrary(json: json)
     let s = lib.status()
     if json { printJSON(s) } else { print(describe(s)) }
 
 case "index":
-    let keywordOnly = args.flags.contains("keyword-only")
-    let lib = await openLibrary(json: json, loadModel: false)
+    let lib = openLibrary(json: json)
     let started = Date()
     let report: @Sendable (IndexStatus) -> Void = { s in
         if !json { FileHandle.standardError.write(Data("\r\(describe(s))   ".utf8)) }
     }
     do {
         try await lib.sync(progress: report)
-        if !keywordOnly {
-            if !json { FileHandle.standardError.write(Data("\nloading model (first run downloads ~570 MB and compiles for a few minutes)…\n".utf8)) }
-            let embedder = try await CoreMLEmbedder.load { file, bytes in
-                if !json, bytes == 0 { FileHandle.standardError.write(Data("  \(file)\n".utf8)) }
-            }
-            lib.setEmbedder(embedder)
-            try await lib.embedPending(progress: report)
-        }
     } catch {
         fail(error.localizedDescription, json: json)
     }
@@ -155,13 +134,7 @@ case "search":
                               after: args.date("after"), before: args.date("before"))
     let limit = args.int("limit") ?? 20
     do {
-        // The running app answers with its model already in memory; otherwise this process loads its own.
-        let hits: [SearchHit]
-        if let served = SearchService.search(query, filter: filter, limit: limit) {
-            hits = served
-        } else {
-            hits = try await openLibrary(json: json, loadModel: modelInstalled()).search(query, filter: filter, limit: limit)
-        }
+        let hits = try await openLibrary(json: json).search(query, filter: filter, limit: limit)
         if json {
             printJSON(["query": AnyEncodable(query), "hits": AnyEncodable(hits)])
         } else {
@@ -176,7 +149,7 @@ case "search":
 
 case "show":
     guard let id = args.positional.dropFirst().first.flatMap(Int64.init) else { fail("show needs a message id", json: json) }
-    let lib = await openLibrary(json: json, loadModel: false)
+    let lib = openLibrary(json: json)
     do {
         var m = try lib.message(id: id)
         if json {
@@ -197,7 +170,7 @@ case "show":
     }
 
 case "senders":
-    let lib = await openLibrary(json: json, loadModel: false)
+    let lib = openLibrary(json: json)
     let stats = lib.senders(account: args.options["account"], limit: args.int("limit") ?? 50)
     if json {
         printJSON(stats)
@@ -212,7 +185,7 @@ case "senders":
 case "trash", "archive", "mark-read", "mark-unread", "flag", "unflag":
     let action: MailAction = ["trash": .trash, "archive": .archive, "mark-read": .markRead,
                               "mark-unread": .markUnread, "flag": .flag, "unflag": .unflag][command]!
-    let lib = await openLibrary(json: json, loadModel: false)
+    let lib = openLibrary(json: json)
     var ids = args.ids
     if let sender = args.options["sender"] {
         if action != .trash { fail("--sender is only supported for trash", json: json) }
@@ -228,7 +201,7 @@ case "trash", "archive", "mark-read", "mark-unread", "flag", "unflag":
         }
         exit(0)
     }
-    guard let r = SearchService.perform(action, ids: ids) else { fail("MailSift has to be open to change mail.", json: json) }
+    guard let r = ActionService.perform(action, ids: ids) else { fail("MailSift has to be open to change mail.", json: json) }
     if json {
         printJSON(r)
     } else {
@@ -237,14 +210,7 @@ case "trash", "archive", "mark-read", "mark-unread", "flag", "unflag":
     }
 
 case "mcp":
-    // Searches go to the running app; this process loads its own model only when the app cannot answer.
-    let lib = await openLibrary(json: false, loadModel: false)
-    await MCPServer(library: lib) {
-        Task {
-            guard modelInstalled(), let embedder = try? await CoreMLEmbedder.load() else { return }
-            lib.setEmbedder(embedder)
-        }
-    }.run()
+    await MCPServer(library: openLibrary(json: false)).run()
 
 default:
     print(usage)

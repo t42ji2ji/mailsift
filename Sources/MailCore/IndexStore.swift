@@ -1,6 +1,6 @@
 import Foundation
 
-/// The on-disk index: message metadata + body text, a trigram FTS5 table over it, and Float16 vectors.
+/// The on-disk index: message metadata + body text, a trigram FTS5 table over it, and each message's category.
 /// Three connections in WAL mode, so searches read while the indexer writes and list browsing never queues behind
 /// either; each connection has its own lock.
 final class IndexStore: @unchecked Sendable {
@@ -56,9 +56,6 @@ final class IndexStore: @unchecked Sendable {
             INSERT INTO messages_fts(rowid, subject, sender_name, sender_address, body)
             VALUES (new.id, new.subject, new.sender_name, new.sender_address, new.body);
         END;
-        -- seq only grows (AUTOINCREMENT), so readers can load new vectors incrementally.
-        CREATE TABLE IF NOT EXISTS vectors(
-            seq INTEGER PRIMARY KEY AUTOINCREMENT, id INTEGER NOT NULL UNIQUE, vec BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY, category TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS categories_category ON categories(category);
         CREATE TABLE IF NOT EXISTS category_definitions(
@@ -100,6 +97,18 @@ final class IndexStore: @unchecked Sendable {
                     """)
             }
             try db.execute("VACUUM")
+        }
+    }
+
+    /// Earlier versions kept an embedding per message; drops them and compacts the file. Returns whether there were any.
+    func dropVectors() throws -> Bool {
+        try write { db in
+            var found = false
+            try db.query("SELECT 1 FROM sqlite_master WHERE name = 'vectors'") { _ in found = true }
+            guard found else { return false }
+            try db.execute("DROP TABLE vectors; DELETE FROM settings WHERE key IN ('embedText', 'staleVectorsUpTo')")
+            try? db.execute("VACUUM")  // fails while another process reads; the space is then reused instead
+            return true
         }
     }
 
@@ -165,42 +174,26 @@ final class IndexStore: @unchecked Sendable {
         }
     }
 
-    /// Removes messages, their FTS rows (trigger) and their vectors.
+    /// Removes messages, their FTS rows (trigger) and their categories.
     func delete(_ ids: [Int64]) throws {
         try write { db in
             try db.transaction {
                 let messages = try db.prepare("DELETE FROM messages WHERE id=?")
-                let vectors = try db.prepare("DELETE FROM vectors WHERE id=?")
                 let categories = try db.prepare("DELETE FROM categories WHERE id=?")
                 for id in ids {
                     try messages.run([.int(id)])
-                    try vectors.run([.int(id)])
                     try categories.run([.int(id)])
                 }
             }
         }
     }
 
-    /// Stores L2-normalized vectors as Float16. Ids no longer in `messages` are skipped.
-    func setVectors(_ vectors: [(id: Int64, vector: [Float])]) throws {
+    /// Stores a category per message; `replacingAll` clears every other message's.
+    func setCategories(_ labels: [Int64: String], replacingAll: Bool) throws {
         try write { db in
             try db.transaction {
-                let statement = try db.prepare(
-                    "INSERT OR REPLACE INTO vectors(id, vec) SELECT ?1, ?2 WHERE EXISTS(SELECT 1 FROM messages WHERE id=?1)")
-                for (id, vector) in vectors {
-                    let half = vector.map { Float16($0) }
-                    try statement.run([.int(id), .blob(half.withUnsafeBytes { Data($0) })])
-                }
-            }
-        }
-    }
-
-    /// Replaces every message's category.
-    func setCategories(_ labels: [Int64: String]) throws {
-        try write { db in
-            try db.transaction {
-                try db.execute("DELETE FROM categories")
-                let statement = try db.prepare("INSERT INTO categories(id, category) VALUES (?, ?)")
+                if replacingAll { try db.execute("DELETE FROM categories") }
+                let statement = try db.prepare("INSERT OR REPLACE INTO categories(id, category) VALUES (?, ?)")
                 for (id, category) in labels { try statement.run([.int(id), .text(category)]) }
             }
         }
@@ -244,15 +237,6 @@ final class IndexStore: @unchecked Sendable {
         }
     }
 
-    /// Category ids in use.
-    func categoryIDs() throws -> Set<String> {
-        try read { db in
-            var ids = Set<String>()
-            try db.query("SELECT DISTINCT category FROM categories") { ids.insert($0.text(0)) }
-            return ids
-        }
-    }
-
     /// Messages per category in `box`.
     func categoryCounts(_ box: BrowseBox, accounts: [String]?) throws -> [String: Int] {
         let only = Self.whereClause(SearchFilter(accounts: accounts))
@@ -273,47 +257,11 @@ final class IndexStore: @unchecked Sendable {
         }
     }
 
-    func counts() throws -> (messages: Int, vectors: Int) {
+    func messageCount() throws -> Int {
         try read { db in
-            var counts = (messages: 0, vectors: 0)
-            try db.query("SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM vectors)") {
-                counts = (Int($0.int(0)), Int($0.int(1)))
-            }
-            return counts
-        }
-    }
-
-    /// Messages without a vector, newest first.
-    func idsMissingVectors() throws -> [Int64] {
-        try read { db in
-            var ids: [Int64] = []
-            try db.query("""
-                SELECT m.id FROM messages m LEFT JOIN vectors v ON v.id = m.id WHERE v.id IS NULL ORDER BY m.date DESC
-                """) { ids.append($0.int(0)) }
-            return ids
-        }
-    }
-
-    /// Messages whose vector was stored at or before `seq` (made from an older document text), newest first.
-    func idsWithVectors(upTo seq: Int64) throws -> [Int64] {
-        try read { db in
-            var ids: [Int64] = []
-            try db.query("SELECT m.id FROM vectors v JOIN messages m ON m.id = v.id WHERE v.seq <= ? ORDER BY m.date DESC",
-                         [.int(seq)]) { ids.append($0.int(0)) }
-            return ids
-        }
-    }
-
-    /// Subject and body for embedding, in the order of `ids` (missing ids are dropped).
-    func documents(_ ids: [Int64]) throws -> [(id: Int64, subject: String, body: String)] {
-        try read { db in
-            var found: [Int64: (subject: String, body: String)] = [:]
-            let statement = try db.prepare("SELECT subject, body FROM messages WHERE id=?")
-            for id in ids {
-                try statement.bind([.int(id)])
-                if try statement.step() { found[id] = (statement.text(0), statement.text(1)) }
-            }
-            return ids.compactMap { id in found[id].map { (id, $0.subject, $0.body) } }
+            var count = 0
+            try db.query("SELECT count(*) FROM messages") { count = Int($0.int(0)) }
+            return count
         }
     }
 
@@ -510,32 +458,35 @@ final class IndexStore: @unchecked Sendable {
             .replacingOccurrences(of: "_", with: "\\_")
     }
 
-    /// Lowercased sender address per message.
-    func senderAddresses() throws -> [Int64: String] {
+    /// All mail, or only what has no category yet.
+    func mailToLabel(all: Bool) throws -> [MailToLabel] {
         try read { db in
-            var out: [Int64: String] = [:]
-            try db.query("SELECT id, lower(sender_address) FROM messages") { out[$0.int(0)] = $0.text(1) }
+            var out: [MailToLabel] = []
+            try db.query("SELECT m.id, lower(m.sender_address), m.sender_name, m.subject FROM messages m"
+                         + (all ? "" : " LEFT JOIN categories c ON c.id = m.id WHERE c.id IS NULL")) {
+                out.append(MailToLabel(id: $0.int(0), sender: $0.text(1), senderName: $0.text(2), subject: $0.text(3)))
+            }
             return out
         }
     }
 
-    /// Ids matching `filter`, or nil when the filter is empty.
-    func ids(matching filter: SearchFilter) throws -> Set<Int64>? {
-        let clause = Self.whereClause(filter)
-        guard !clause.args.isEmpty else { return nil }
-        return try read { db in
-            var ids = Set<Int64>()
-            try db.query("SELECT m.id FROM messages m WHERE \(clause.sql)", clause.args) { ids.insert($0.int(0)) }
-            return ids
+    /// Subjects of a sender's newest mail.
+    func subjects(from address: String, limit: Int) throws -> [String] {
+        try read { db in
+            var out: [String] = []
+            try db.query("SELECT subject FROM messages WHERE sender_address = ? COLLATE NOCASE ORDER BY date DESC LIMIT ?",
+                         [.text(address), .int(Int64(limit))]) { out.append($0.text(0)) }
+            return out
         }
     }
 
     /// Mail holding any of `groups` (each a word and then its translations, matched as substrings), best first. A
     /// translation counts only in the subject or sender: it names the kind of mail ("receipt"), and in long bodies it
     /// turns up by chance ("bill" in "billion"). Each group
-    /// weighs ln(1 + N / mail holding it), so rare words decide and common ones ("for") barely count, and doubles in
-    /// the subject or sender; the sum is scaled by the share of the query's weight the mail holds, so mail with only
-    /// part of the query falls behind. Ties newest first. When every term has 3+ characters the trigram index narrows
+    /// weighs ln(1 + N / mail holding it), so rare words decide and common ones ("for") barely count, and counts four
+    /// times as much in the subject or sender as in the body, where long mail holds any word. The sum is scaled by the
+    /// share of the query's weight the mail holds, so mail with only part of the query falls behind, and halved for
+    /// newsletters and promotions. Ties newest first. When every term has 3+ characters the trigram index narrows
     /// the scan (it has no positions, so a term's trigrams are ANDed and LIKE checks the term itself); shorter terms,
     /// such as most Chinese words, scan every message.
     func keywordSearch(_ groups: [[String]], filter: SearchFilter, limit: Int) throws -> [Int64] {
@@ -544,6 +495,7 @@ final class IndexStore: @unchecked Sendable {
         let inHeader = "(m.subject LIKE ? ESCAPE '\\' OR m.sender_name LIKE ? ESCAPE '\\' OR m.sender_address LIKE ? ESCAPE '\\')"
         let columns = terms.map { _ in inHeader + ", m.body LIKE ? ESCAPE '\\'" }.joined(separator: ", ")
         let termArgs = terms.flatMap { Array(repeating: SQLValue.text("%" + Self.escapeLike($0) + "%"), count: 4) }
+        let bulk = "m.id IN (SELECT id FROM categories WHERE category IN ('newsletter', 'promo'))"
         let clause = Self.whereClause(filter)
         let indexed = terms.allSatisfy { $0.unicodeScalars.count >= 3 }
         let from = indexed
@@ -552,20 +504,20 @@ final class IndexStore: @unchecked Sendable {
         return try read { db in
             var total = 0
             try db.query("SELECT count(*) FROM messages m WHERE \(clause.sql)", clause.args) { total = Int($0.int(0)) }
-            // Per row, per term: 2 in the subject or sender, 1 in the body only, 0 absent.
-            var rows: [(id: Int64, date: Double, hits: [Double])] = []
-            try db.query("SELECT m.id, m.date, \(columns) FROM \(from)\(clause.sql)",
+            // Per row, per term: 2 in the subject or sender, 0.5 in the body only, 0 absent.
+            var rows: [(id: Int64, date: Double, bulk: Bool, hits: [Double])] = []
+            try db.query("SELECT m.id, m.date, \(bulk), \(columns) FROM \(from)\(clause.sql)",
                          termArgs + (indexed ? [.text(Self.trigramMatch(terms))] : []) + clause.args) { s in
-                let termHits = terms.indices.map { s.int(Int32(2 + 2 * $0)) != 0 ? 2 : s.int(Int32(3 + 2 * $0)) != 0 ? 1 : 0 }
+                let termHits = terms.indices.map { s.int(Int32(3 + 2 * $0)) != 0 ? 2 : s.int(Int32(4 + 2 * $0)) != 0 ? 0.5 : 0 }
                 var start = 0
                 let hits = groups.map { group -> Double in
                     defer { start += group.count }
                     // The word itself anywhere; its translations only in the header, a little below the word.
-                    let word = Double(termHits[start])
+                    let word = termHits[start]
                     let translated = termHits[start + 1..<start + group.count].contains(2) ? 1.5 : 0
                     return max(word, translated)
                 }
-                if hits.contains(where: { $0 > 0 }) { rows.append((s.int(0), s.double(1), hits)) }
+                if hits.contains(where: { $0 > 0 }) { rows.append((s.int(0), s.double(1), s.int(2) != 0, hits)) }
             }
             let weights = groups.indices.map { g -> Double in
                 let holding = rows.filter { $0.hits[g] > 0 }.count
@@ -575,7 +527,7 @@ final class IndexStore: @unchecked Sendable {
             let scored = rows.map { row -> (Int64, Double, Double) in
                 let sum = zip(row.hits, weights).reduce(0.0) { $0 + $1.0 * $1.1 }
                 let held = zip(row.hits, weights).reduce(0.0) { $0 + ($1.0 > 0 ? $1.1 : 0) }
-                return (row.id, row.date, totalWeight > 0 ? sum * held / totalWeight : 0)
+                return (row.id, row.date, totalWeight > 0 ? sum * held / totalWeight * (row.bulk ? 0.5 : 1) : 0)
             }
             return scored.sorted { $0.2 != $1.2 ? $0.2 > $1.2 : $0.1 > $1.1 }.prefix(limit).map(\.0)
         }
@@ -592,44 +544,13 @@ final class IndexStore: @unchecked Sendable {
             return "(" + trigrams.joined(separator: " AND ") + ")"
         }.joined(separator: " OR ")
     }
+}
 
-    /// Vectors with `seq` in (after, upTo], appended to `matrix` as Float32 rows. Returns the last seq read.
-    func vectors(after seq: Int64, upTo: Int64, into matrix: inout [Float], ids: inout [Int64]) throws -> Int64 {
-        try read { db in
-            var last = seq
-            try db.query("SELECT seq, id, vec FROM vectors WHERE seq > ? AND seq <= ? ORDER BY seq",
-                         [.int(seq), .int(upTo)]) { row in
-                let blob = row.blob(2)
-                let halves = blob.bindMemory(to: Float16.self)
-                matrix.append(contentsOf: halves.lazy.map { Float($0) })
-                ids.append(row.int(1))
-                last = row.int(0)
-            }
-            return last
-        }
-    }
-
-    /// Mean embedding per sender (account + lowercased address) for senders with at least `minCount` vectors.
-    func senderCentroids(minCount: Int, dimension: Int = 768) throws -> [(account: String, address: String, sum: [Float], count: Int)] {
-        try read { db in
-            var groups: [String: (account: String, address: String, sum: [Float], count: Int)] = [:]
-            try db.query("SELECT m.account, lower(m.sender_address), v.vec FROM messages m JOIN vectors v ON v.id = m.id") { row in
-                let key = row.text(0) + "|" + row.text(1)
-                let halves = row.blob(2).bindMemory(to: Float16.self)
-                var g = groups[key] ?? (row.text(0), row.text(1), [Float](repeating: 0, count: dimension), 0)
-                for i in 0..<min(dimension, halves.count) { g.sum[i] += Float(halves[i]) }
-                g.count += 1
-                groups[key] = g
-            }
-            return groups.values.filter { $0.count >= minCount }
-        }
-    }
-
-    func vectorState() throws -> (maxSeq: Int64, count: Int) {
-        try read { db in
-            var state: (maxSeq: Int64, count: Int) = (0, 0)
-            try db.query("SELECT coalesce(max(seq), 0), count(*) FROM vectors") { state = ($0.int(0), Int($0.int(1))) }
-            return state
-        }
-    }
+/// What a message's category is decided from.
+struct MailToLabel {
+    var id: Int64
+    /// Lowercased address.
+    var sender: String
+    var senderName: String
+    var subject: String
 }

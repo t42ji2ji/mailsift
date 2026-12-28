@@ -1,139 +1,18 @@
-import Accelerate
 import Foundation
 import NaturalLanguage
 
-/// Hybrid search: brute-force cosine over all stored vectors plus FTS5 keyword search, merged by reciprocal rank
-/// fusion. Messages without vectors yet are still found by keyword.
-final class Searcher: @unchecked Sendable {
-    static let candidates = 100
-    static let rrfK = 60.0
+/// Keyword search over subject, sender and body, with the text around the first word found.
+struct Searcher {
+    let store: IndexStore
 
-    private let store: IndexStore
-    private let lock = NSLock()
-    // Row-major [ids.count × dimension] copy of the vectors table, loaded once and extended as vectors are added.
-    private var matrix: [Float] = []
-    private var ids: [Int64] = []
-    private var rowOf: [Int64: Int] = [:]
-    private var lastSeq: Int64 = 0
-
-    init(store: IndexStore) { self.store = store }
-
-    /// Drops the in-memory vectors; call after deleting messages.
-    func invalidate() {
-        lock.lock()
-        defer { lock.unlock() }
-        matrix = []
-        ids = []
-        rowOf = [:]
-        lastSeq = 0
-    }
-
-    func search(_ query: String, filter: SearchFilter, limit: Int, embedder: TextEmbedder?) async throws -> [SearchHit] {
+    func search(_ query: String, filter: SearchFilter, limit: Int) throws -> [SearchHit] {
         let groups = SearchTerms.groups(query)
         guard !groups.isEmpty else { return [] }
         let terms = groups.flatMap { $0 }
-        let keyword = try store.keywordSearch(groups, filter: filter, limit: Self.candidates)
-
-        var semantic: [Int64] = []
-        if let embedder {
-            let vector = try await embedder.embedQuery(([query] + SearchTerms.translationsForMeaning(query)).joined(separator: " "))
-            semantic = try nearest(vector, allowed: try store.ids(matching: filter), limit: Self.candidates)
-        }
-
-        var scores: [Int64: Double] = [:]
-        for (rank, id) in keyword.enumerated() { scores[id, default: 0] += 1 / (Self.rrfK + Double(rank + 1)) }
-        for (rank, id) in semantic.enumerated() { scores[id, default: 0] += 1 / (Self.rrfK + Double(rank + 1)) }
-        let keywordSet = Set(keyword)
-        let semanticSet = Set(semantic)
-        let ranked = scores.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key > $1.key }.prefix(limit)
-
-        let rows = try store.metaAndBody(ranked.map(\.key))
-        return ranked.compactMap { id, score in
-            guard let row = rows[id] else { return nil }
-            let inKeyword = keywordSet.contains(id)
-            let match: SearchHit.Match = inKeyword && semanticSet.contains(id) ? .both : inKeyword ? .keyword : .semantic
-            return SearchHit(meta: row.meta, snippet: Self.snippet(row.body, terms: terms),
-                             score: score, match: match)
-        }
-    }
-
-    /// Ids of the `limit` stored vectors closest to `query` (dot product of normalized vectors), best first.
-    func nearest(_ query: [Float], allowed: Set<Int64>?, limit: Int) throws -> [Int64] {
-        lock.lock()
-        defer { lock.unlock() }
-        try refresh()
-        let rows = ids.count
-        guard rows > 0, matrix.count == rows * query.count else { return [] }
-        var scores = [Float](repeating: 0, count: rows)
-        vDSP_mmul(matrix, 1, query, 1, &scores, 1, vDSP_Length(rows), 1, vDSP_Length(query.count))
-        // Keep the best `limit` in a small sorted buffer: one pass, no full sort of all rows.
-        var best: [(score: Float, row: Int)] = []
-        best.reserveCapacity(limit + 1)
-        for row in 0..<rows {
-            let score = scores[row]
-            if best.count == limit, score <= best[limit - 1].score { continue }
-            if let allowed, !allowed.contains(ids[row]) { continue }
-            let index = best.firstIndex { $0.score < score } ?? best.count
-            best.insert((score, row), at: index)
-            if best.count > limit { best.removeLast() }
-        }
-        return best.map { ids[$0.row] }
-    }
-
-    /// Scores of every stored vector against each of `queries`: row-major [ids.count × queries.count].
-    func scores(_ queries: [[Float]]) throws -> (ids: [Int64], scores: [Float]) {
-        lock.lock()
-        defer { lock.unlock() }
-        try refresh()
-        let rows = ids.count, k = queries.count
-        guard rows > 0, let dim = queries.first?.count, matrix.count == rows * dim else { return ([], []) }
-        // [dim × k], so one multiply scores every message against every query.
-        var columns = [Float](repeating: 0, count: dim * k)
-        for (j, q) in queries.enumerated() { for t in 0..<dim { columns[t * k + j] = q[t] } }
-        var out = [Float](repeating: 0, count: rows * k)
-        vDSP_mmul(matrix, 1, columns, 1, &out, 1, vDSP_Length(rows), vDSP_Length(k), vDSP_Length(dim))
-        return (ids, out)
-    }
-
-    /// Normalized mean of the stored vectors of `members`.
-    func mean(_ members: [Int64]) throws -> [Float] {
-        lock.lock()
-        defer { lock.unlock() }
-        try refresh()
-        let wanted = Set(members)
-        let dim = ids.isEmpty ? 0 : matrix.count / ids.count
-        var sum = [Float](repeating: 0, count: dim)
-        for (row, id) in ids.enumerated() where wanted.contains(id) {
-            for t in 0..<dim { sum[t] += matrix[row * dim + t] }
-        }
-        let norm = sqrt(sum.reduce(0) { $0 + $1 * $1 })
-        return norm > 0 ? sum.map { $0 / norm } : sum
-    }
-
-    /// Loads vectors added since the last call, a re-embedded message replacing its row; reloads everything when
-    /// some were deleted. Caller holds `lock`.
-    private func refresh() throws {
-        let state = try store.vectorState()
-        if state.maxSeq > lastSeq {
-            var added: [Float] = [], addedIDs: [Int64] = []
-            lastSeq = try store.vectors(after: lastSeq, upTo: state.maxSeq, into: &added, ids: &addedIDs)
-            let dim = addedIDs.isEmpty ? 0 : added.count / addedIDs.count
-            for (k, id) in addedIDs.enumerated() {
-                let vector = added[k * dim..<(k + 1) * dim]
-                if let row = rowOf[id] {
-                    matrix.replaceSubrange(row * dim..<(row + 1) * dim, with: vector)
-                } else {
-                    rowOf[id] = ids.count
-                    ids.append(id)
-                    matrix.append(contentsOf: vector)
-                }
-            }
-        }
-        if ids.count != state.count {
-            matrix = []
-            ids = []
-            lastSeq = try store.vectors(after: 0, upTo: .max, into: &matrix, ids: &ids)
-            rowOf = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        let ids = try store.keywordSearch(groups, filter: filter, limit: limit)
+        let rows = try store.metaAndBody(ids)
+        return ids.compactMap { id in
+            rows[id].map { SearchHit(meta: $0.meta, snippet: Self.snippet($0.body, terms: terms)) }
         }
     }
 
@@ -243,12 +122,6 @@ public enum SearchTerms {
     /// Each word of the query with the words of the same meaning, if any.
     public static func groups(_ query: String) -> [[String]] {
         of(query).map { [$0] + (translations[$0.lowercased()] ?? []) }
-    }
-
-    /// Translations of the query's Chinese and Japanese words: the embedding model reads 帳單 close to 帳戶 and misses
-    /// mail written in English. English words are left to the model, which already finds Chinese mail for them.
-    static func translationsForMeaning(_ query: String) -> [String] {
-        groups(query).filter { $0[0].unicodeScalars.contains(where: isCJK) }.flatMap { $0.dropFirst() }
     }
 
     /// The words of the query and the words of the same meaning, for highlighting.

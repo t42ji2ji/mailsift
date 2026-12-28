@@ -190,7 +190,7 @@ private struct CategorySettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Eyebrow(L("分類", "Categories"))
-            Text(L("拖曳調整順序。隱藏只是不顯示標籤；新增或修改描述後，所有信會重新分類一次。", "Drag to reorder. Hiding only hides the label; adding a category or changing a description sorts all mail again."))
+            Text(L("拖曳調整順序，隱藏只是不顯示標籤。信件依寄件者和主旨自動分類；寄件者或主旨含有自訂分類的關鍵字時，優先歸到那一類。", "Drag to reorder; hiding only hides the label. Mail is sorted by its sender and subject, and goes to your own category first when either contains one of its keywords."))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -239,11 +239,11 @@ private struct CategorySettings: View {
             field(L("名稱", "Name")) {
                 TextField("", text: $name, prompt: Text(L("例如：學校", "e.g. School")))
             }
-            field(L("描述", "Description")) {
-                TextField("", text: $detail, prompt: Text(L("例如：學校課程、作業繳交、期中考、教授與助教公告、選課 course, assignment, exam", "e.g. course, assignment, exam, syllabus, professor and TA announcements, enrollment")), axis: .vertical)
+            field(L("關鍵字，用逗號分開", "Keywords, separated by commas")) {
+                TextField("", text: $detail, prompt: Text(L("例如：school.edu.tw, 選課, 期中考, 作業, assignment", "e.g. school.edu, assignment, midterm, syllabus, enrollment")), axis: .vertical)
                     .lineLimit(3...6)
             }
-            Text(L("寫這類信裡真的會出現的字：常見主旨、寄件單位、服務名稱，中英文都放。具體的詞比多更重要，別寫到其他分類也會出現的字，例如「通知」「更新」。", "Write words that really appear in this kind of mail: common subjects, senders, service names, in every language your mail uses. Specific words matter more than many; avoid words other categories share, like “notice” or “update”."))
+            Text(L("寫寄件網域、服務名稱或主旨裡的字，中英文都放。避開其他信也常出現的字，例如「通知」「更新」。", "Use sender domains, service names or words from subjects, in every language your mail uses. Avoid words other mail shares, like “notice” or “update”."))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -347,13 +347,13 @@ private struct RuleList: View {
     }
 }
 
-/// How much of the mail has a semantic index, and a manual resync.
+/// How much of the mail is indexed, and a manual resync.
 private struct IndexSettings: View {
     let app: AppModel
 
     var body: some View {
         let s = app.status
-        let share = s.totalMessages > 0 ? Double(s.vectorIndexed) / Double(s.totalMessages) : 0
+        let share = s.totalMessages > 0 ? Double(s.keywordIndexed) / Double(s.totalMessages) : 0
         VStack(alignment: .leading, spacing: 14) {
             Eyebrow(L("索引", "Index"))
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -369,9 +369,7 @@ private struct IndexSettings: View {
     }
 
     private func detail(_ s: IndexStatus) -> String {
-        if case .loading = app.model { return L("搜尋模型" + Fmt.model(app.model), "Search model: " + Fmt.model(app.model)) }
-        if case .failed = app.model { return Fmt.model(app.model) }
-        return L("\(Fmt.phase(s.phase)) · \(Fmt.count(s.vectorIndexed)) / \(Fmt.count(s.totalMessages)) 封", "\(Fmt.phase(s.phase)) · \(Fmt.count(s.vectorIndexed)) / \(Fmt.count(s.totalMessages)) " + (s.totalMessages == 1 ? "message" : "messages"))
+        L("\(Fmt.phase(s.phase)) · \(Fmt.count(s.keywordIndexed)) / \(Fmt.count(s.totalMessages)) 封", "\(Fmt.phase(s.phase)) · \(Fmt.count(s.keywordIndexed)) / \(Fmt.count(s.totalMessages)) " + (s.totalMessages == 1 ? "message" : "messages"))
     }
 }
 
@@ -383,7 +381,7 @@ private struct AgentSetupSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Eyebrow(L("連接 Claude Code · Codex", "Connect Claude Code · Codex"))
-            Text(L("複製後貼進 Claude Code 或 Codex 的對話，它會自己把 MailSift 接成 MCP server，之後在任何資料夾都能用語意搜尋、讀你的信。MailSift 開著時搜尋最快。", "Copy and paste into a Claude Code or Codex conversation; it adds MailSift as an MCP server itself, then can search your mail by meaning and read it from any folder. Search is fastest while MailSift is open."))
+            Text(L("複製後貼進 Claude Code 或 Codex 的對話，它會自己把 MailSift 接成 MCP server，之後在任何資料夾都能搜尋、讀你的信。", "Copy and paste into a Claude Code or Codex conversation; it adds MailSift as an MCP server itself, then can search and read your mail from any folder."))
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -420,14 +418,14 @@ enum AgentSetup {
 
     static func prompt(for backend: AgentBackend) -> String {
         """
-        I use MailSift, a Mac app that indexes all of my Gmail locally: every message is embedded on this Mac \
-        (EmbeddingGemma 2) for semantic search, alongside a keyword index and topic categories. Please connect it as an \
+        I use MailSift, a Mac app that keeps all of my Gmail on this Mac with a keyword index. Please connect it as an \
         MCP server by running this in the shell:
 
         \(addCommand(for: backend))
 
         Then, whenever I ask about my email, use its tools instead of guessing:
-        - search_mail: search by meaning. Describe what the message is about in any language; it doesn't need the exact words.
+        - search_mail: search by keyword in subject, sender and body. Use a few words the message would contain, and try \
+        other words, or another language my mail uses, when nothing fits.
         - list_recent: recent mail by time, with filters for newsletters, known senders, replied and awaiting a reply.
         - read_mail / read_thread: read one message, or the whole conversation it belongs to.
         - list_senders: who sends the most and how much of it stays unread, for cleanup.
@@ -436,7 +434,7 @@ enum AgentSetup {
         for my confirmation before perform_action.
 
         Without MCP, the same index answers from the shell: \(CLIPath.quoted) search "<what you're looking for>" --json
-        Searches are fastest while MailSift is open, and it has to be open for perform_action.
+        MailSift has to be open for perform_action.
         """
     }
 }

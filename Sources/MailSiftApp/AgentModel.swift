@@ -55,7 +55,7 @@ struct AgentCategory: Codable {
 
     var name: String
     var change: Change
-    /// The description for a new or edited category.
+    /// The words of a new or edited category, separated by commas.
     var description: String?
     var rename: String?
     var reason: String
@@ -708,7 +708,7 @@ final class AgentModel {
         save()
     }
 
-    /// Saves a proposed category change; a new or edited description relabels all mail.
+    /// Saves a proposed category change; new or edited words relabel all mail.
     func applyCategory(_ itemID: Int, _ apply: Bool) {
         guard let i = items.firstIndex(where: { $0.id == itemID }), case .category(var proposal) = items[i].kind,
               proposal.state == .pending else { return }
@@ -856,12 +856,12 @@ final class AgentModel {
             "Now: \(Fmt.date.string(from: now)) \(weekday.string(from: now)), \(zone).",
             "",
             "Tools:",
-            "- list_recent for time-based questions and triage; search_mail for topics. Their rows carry signals (list = newsletter or notification, known = the user has written to this sender, replied, awaiting = waiting for the other side's answer) and list_recent filters on them; mailbox all includes mail the user sent. Combine tools freely; for cleanup, list_senders shows who sends the most and how much stays unread.",
+            "- list_recent for time-based questions and triage; search_mail for topics (keywords the mail would contain; when nothing fits, try other words, Chinese and English). Their rows carry signals (list = newsletter or notification, known = the user has written to this sender, replied, awaiting = waiting for the other side's answer) and list_recent filters on them; mailbox all includes mail the user sent. Combine tools freely; for cleanup, list_senders shows who sends the most and how much stays unread.",
             "- read_mail before summarizing or quoting a specific message; read_thread for the whole conversation.",
             "- To change mail (trash, archive, markRead, markUnread, flag, unflag, restore = move out of Trash back to the inbox, junk = mark as spam and move to Spam) call propose_action. When you judged messages one by one, pass items with a few-word reason each, and checked false for ones you are unsure about. The user unticks what to keep and confirms in the app. Never say mail was changed; say it is proposed.",
             "- To group the unread list (the user asks to tidy, merge or regroup unread mail), look at the unread mail first (list_recent unread true), then call propose_fold_rule once per group with sender domains and/or subject words that catch that kind of mail now and later. Keep groups specific; the user applies each in the app. Never say a rule is set; say it is proposed.",
             "- Without rules, unread mail folds by sender and subject, and while folding by company is on, a company's automated mail from one day folds into one row whatever the subject. When the user wants that looser or stricter, call propose_fold_by_company.",
-            "- To add or change a topic category (the chips over the list), call propose_category. For a description, first look at real mail of that kind (search_mail) and write words that appear in it. The user applies it in the app.",
+            "- To add or change a topic category (the chips over the list), call propose_category. A custom category holds mail whose sender or subject contains one of its words, so first look at real mail of that kind (search_mail) and take sender domains and subject words from it. The user applies it in the app.",
             "- To draft a reply, read_mail first, then call draft_reply with the id and the reply text (in the original message's language unless asked). The user edits it, opens it in a compose window and sends it; you never send.",
             "- Every time you mention a specific message, write its id as [[id]], e.g. [[12345]]. The app turns it into a link that opens the message, with mail actions, and the link already shows sender and subject, so don't repeat them. Use only ids from tool results or the context; never refer to a message by subject alone. Put each listed message on its own line.",
         ]

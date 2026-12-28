@@ -2,43 +2,22 @@ import XCTest
 @testable import MailCore
 
 final class LibraryTests: XCTestCase {
-    func testVectorsFromAnOlderDocumentTextAreRedoneInPlace() async throws {
-        let embedder = FakeEmbedder()
-        let library = try makeLibrary(FakeSource(messages: [
-            .make(1, subject: "a", body: "see https://x.com/track?id=1 now"), .make(2, subject: "b", body: "two"),
-        ]), embedder: embedder)
-        try await library.runIndex()
-        _ = try library.searcher.nearest([Float](repeating: 0.1, count: 64), allowed: nil, limit: 2)  // loads vectors
-        try library.store.setSetting("embedText", "1")
-        embedder.embeddedCount = 0
-        try await library.embedPending()
-        XCTAssertEqual(embedder.embeddedCount, 2)
-        XCTAssertEqual(try library.store.counts().vectors, 2)
-        XCTAssertEqual(try library.store.idsWithVectors(upTo: Int64(try library.store.setting("staleVectorsUpTo")!)!), [])
-        XCTAssertEqual(try library.searcher.scores([[Float](repeating: 0.1, count: 64)]).ids.count, 2, "replaced, not appended")
-        embedder.embeddedCount = 0
-        try await library.embedPending()
-        XCTAssertEqual(embedder.embeddedCount, 0, "done once")
-    }
-
     func testSyncAddsRemovesAndUpdates() async throws {
         let source = FakeSource(messages: [
             .make(1, subject: "one"), .make(2, subject: "two"), .make(3, subject: "three"),
         ])
-        let library = try makeLibrary(source, embedder: FakeEmbedder())
-        try await library.runIndex()
+        let library = try makeLibrary(source)
+        try await library.sync()
         XCTAssertEqual(library.status().keywordIndexed, 3)
-        XCTAssertEqual(library.status().vectorIndexed, 3)
         XCTAssertEqual(library.status().phase, .done)
 
         source.remove(2)
         source.add(.make(4, subject: "four"))
         source.setRead(1)
         source.parseCount = 0
-        try await library.runIndex()
+        try await library.sync()
         XCTAssertEqual(source.parseCount, 1, "only the new message is parsed")
         XCTAssertEqual(library.status().keywordIndexed, 3)
-        XCTAssertEqual(library.status().vectorIndexed, 3)
         let hits = try await library.search("two")
         XCTAssertFalse(hits.contains { $0.id == 2 })
         XCTAssertTrue(try library.message(id: 1).meta.isRead)
@@ -60,7 +39,7 @@ final class LibraryTests: XCTestCase {
         ])
         source.threads = [[1, 2]]
         source.lists = [3]
-        let library = try makeLibrary(source, embedder: nil)
+        let library = try makeLibrary(source)
         try await library.sync()
         let metas = try (1...4).map { try library.message(id: Int64($0)).meta }
         let t = library.traits(metas)
@@ -80,7 +59,7 @@ final class LibraryTests: XCTestCase {
     func testParseFailuresAreSkippedAndRetried() async throws {
         let source = FakeSource(messages: [.make(1, subject: "fine"), .make(2, subject: "broken")])
         source.failing = [2]
-        let library = try makeLibrary(source, embedder: nil)
+        let library = try makeLibrary(source)
         try await library.sync()
         XCTAssertEqual(library.status().keywordIndexed, 1)
         XCTAssertEqual(library.status().totalMessages, 2)
@@ -90,47 +69,17 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(library.status().keywordIndexed, 2)
     }
 
-    func testEmbeddingResumesAfterFailure() async throws {
-        let source = FakeSource(messages: (1...600).map { .make(Int64($0), subject: "message \($0)") })
-        let embedder = FakeEmbedder()
-        embedder.failAfterCalls = 1
-        let library = try makeLibrary(source, embedder: embedder)
-        do {
-            try await library.runIndex()
-            XCTFail("expected failure")
-        } catch {}
-        XCTAssertEqual(library.status().phase, .failed)
-        XCTAssertEqual(library.status().vectorIndexed, MailLibrary.embedChunk, "first chunk was committed")
-
-        embedder.failAfterCalls = nil
-        embedder.embeddedCount = 0
-        try await library.embedPending()
-        XCTAssertEqual(embedder.embeddedCount, 600 - MailLibrary.embedChunk)
-        XCTAssertEqual(library.status().vectorIndexed, 600)
-    }
-
-    func testNewestEmbeddedFirst() async throws {
-        let source = FakeSource(messages: (1...300).map { .make(Int64($0), subject: "m\($0)") })
-        let embedder = FakeEmbedder()
-        embedder.failAfterCalls = 1
-        let library = try makeLibrary(source, embedder: embedder)
-        try? await library.runIndex()
-        // FakeSource dates grow with id, so the first chunk holds the 256 highest ids.
-        XCTAssertEqual(Set(embedder.titles), Set((45...300).map { "m\($0)" }))
-    }
-
     func testConcurrentIndexRunsAreRejected() async throws {
         let source = FakeSource(messages: [.make(1, subject: "one")])
-        let embedder = FakeEmbedder()
-        embedder.delay = 0.5
-        let library = try makeLibrary(source, embedder: embedder)
-        let first = Task { try await library.runIndex() }
+        source.parseDelay = 0.5
+        let library = try makeLibrary(source)
+        let first = Task { try await library.sync() }
         try await Task.sleep(nanoseconds: 100_000_000)
         do {
             try await library.sync()
             XCTFail("expected indexingInProgress")
         } catch MailLibraryError.indexingInProgress {}
-        try await first.value
+        _ = try await first.value
     }
 
     func testTrashRemovesFromIndexAndSenderListingMatches() async throws {
@@ -138,8 +87,8 @@ final class LibraryTests: XCTestCase {
             .make(1, subject: "promo a", sender: "News@Shop.com"), .make(2, subject: "promo b", sender: "news@shop.com"),
             .make(3, subject: "hello", sender: "friend@x.com"),
         ])
-        let library = try makeLibrary(source, embedder: FakeEmbedder())
-        try await library.runIndex()
+        let library = try makeLibrary(source)
+        try await library.sync()
         let stats = library.senders()
         XCTAssertEqual(stats.first?.count, 2)
         let targets = library.messages(fromSender: "news@shop.com", account: nil)
@@ -148,14 +97,13 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(Set(report.succeeded), [1, 2])
         XCTAssertEqual(Set(source.trashed), [1, 2])
         XCTAssertTrue(library.messages(fromSender: "news@shop.com", account: nil).isEmpty)
-        XCTAssertEqual(library.status().vectorIndexed, 1)
-        let hits = try await library.search("promo")
-        XCTAssertEqual(hits.map(\.id), [3], "only the remaining message, via semantic nearest neighbours")
+        let hits = try await library.search("promo hello")
+        XCTAssertEqual(hits.map(\.id), [3])
     }
 
     func testMessageFallsBackToStoredBody() async throws {
         let source = FakeSource(messages: [.make(1, subject: "s", body: "stored body")])
-        let library = try makeLibrary(source, embedder: nil)
+        let library = try makeLibrary(source)
         try await library.sync()
         source.failing = [1]
         let message = try library.message(id: 1)
@@ -171,8 +119,8 @@ func temporaryDatabaseURL() -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent("mailsift-test-\(UUID().uuidString)/index.sqlite")
 }
 
-func makeLibrary(_ source: FakeSource, embedder: TextEmbedder?) throws -> MailLibrary {
-    try MailLibrary(source: source, embedder: embedder, databaseURL: temporaryDatabaseURL())
+func makeLibrary(_ source: FakeSource) throws -> MailLibrary {
+    try MailLibrary(source: source, databaseURL: temporaryDatabaseURL())
 }
 
 extension ParsedMessage {
@@ -216,6 +164,7 @@ final class FakeSource: MailSource, @unchecked Sendable {
 
     func checkAccess() throws {}
 
+    var parseDelay = 0.0
     var threads: [[Int64]] = []
     var lists: Set<Int64> = []
 
@@ -236,7 +185,8 @@ final class FakeSource: MailSource, @unchecked Sendable {
     func compose(_ kind: ComposeKind, id: Int64, body: String?) async throws {}
 
     func parse(_ meta: MessageMeta) throws -> ParsedMessage {
-        try lock.withLock {
+        Thread.sleep(forTimeInterval: parseDelay)
+        return try lock.withLock {
             _parseCount += 1
             guard !_failing.contains(meta.id), let message = messages[meta.id] else {
                 throw MailSourceError.messageFileMissing(meta.id)
@@ -261,54 +211,5 @@ final class FakeSource: MailSource, @unchecked Sendable {
             }
         }
         return ActionReport(action: action, succeeded: ids, failed: [:])
-    }
-}
-
-/// Deterministic bag-of-words embedder: words (and single CJK characters) hashed into 64 buckets, normalized.
-final class FakeEmbedder: TextEmbedder, @unchecked Sendable {
-    let dimension = 64
-    private let lock = NSLock()
-    var failAfterCalls: Int?
-    var delay: Double = 0
-    var embeddedCount = 0
-    var titles: [String] = []
-    private var calls = 0
-
-    func embedDocuments(_ docs: [(title: String, body: String)]) async throws -> [[Float]] {
-        if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
-        try lock.withLock {
-            if let limit = failAfterCalls, calls >= limit { throw MailSourceError.other("embedder failed") }
-            calls += 1
-            embeddedCount += docs.count
-            titles += docs.map(\.title)
-        }
-        return docs.map { Self.vector("\($0.title) \($0.body)") }
-    }
-
-    func embedQuery(_ query: String) async throws -> [Float] { Self.vector(query) }
-
-    static func vector(_ text: String) -> [Float] {
-        var vector = [Float](repeating: 0, count: 64)
-        var word = ""
-        func flush() {
-            guard !word.isEmpty else { return }
-            let hash = word.unicodeScalars.reduce(UInt32(2_166_136_261)) { ($0 ^ $1.value) &* 16_777_619 }
-            vector[Int(hash % 64)] += 1
-            word = ""
-        }
-        for scalar in text.lowercased().unicodeScalars {
-            if scalar.value >= 0x4E00 && scalar.value <= 0x9FFF {
-                flush()
-                word = String(scalar)
-                flush()
-            } else if CharacterSet.alphanumerics.contains(scalar) {
-                word.unicodeScalars.append(scalar)
-            } else {
-                flush()
-            }
-        }
-        flush()
-        let norm = vector.map { $0 * $0 }.reduce(0, +).squareRoot()
-        return norm > 0 ? vector.map { $0 / norm } : vector
     }
 }

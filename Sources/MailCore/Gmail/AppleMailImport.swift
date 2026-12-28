@@ -1,7 +1,7 @@
 import Foundation
 
 /// Brings over what Apple Mail already has of the Gmail accounts, under the same ids, so the search index and its
-/// vectors carry over and sign-in only fetches what is new.
+/// index carries over and sign-in only fetches what is new.
 extension GmailSource {
     public var isEmpty: Bool { ((try? store.accounts()) ?? []).isEmpty }
 

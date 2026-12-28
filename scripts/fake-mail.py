@@ -6,8 +6,8 @@
     CFFIXED_USER_HOME=<home> build/MailSift.app/Contents/MacOS/MailSift
 
 The app then reads <home>/Library/Mail and keeps its index under <home>/Library/Application Support/MailSift.
-Models are symlinked to the real ones so nothing is downloaded. Mail actions still go to the real Mail.app, so
-don't open messages (opening an unread one marks it read) or act on them while testing.
+Mail actions still go to the real Mail.app, so don't open messages (opening an unread one marks it read) or act on
+them while testing.
 """
 import argparse
 import os
@@ -116,9 +116,6 @@ def main():
     os.makedirs(f"{v10}/MailData", exist_ok=True)
     support = f"{home}/Library/Application Support/MailSift"
     os.makedirs(support, exist_ok=True)
-    real_models = os.path.expanduser("~/Library/Application Support/MailSift/Models")
-    if not os.path.exists(f"{support}/Models"):
-        os.symlink(real_models, f"{support}/Models")
 
     db_path = f"{v10}/MailData/Envelope Index"
     stores = {i: f"{v10}/{ACCOUNT}/{name}.mbox/{str(uuid.UUID(int=i)).upper()}" for i, name in enumerate(BOXES, 1)}

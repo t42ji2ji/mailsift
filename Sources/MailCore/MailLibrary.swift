@@ -17,17 +17,12 @@ public final class MailLibrary: @unchecked Sendable {
     public typealias Progress = @Sendable (IndexStatus) -> Void
 
     static let syncChunk = 500
-    static let embedChunk = 256
-    /// Characters of body text embedded per message; the tokenizer stops at 512 tokens anyway.
-    static let embedBodyLength = 2000
-    /// Bump when the text given to the embedder changes; older vectors are then redone in place.
-    static let embedText = "2"  // 2: links left out
 
     public let source: MailSource
     let store: IndexStore
+    private let databaseURL: URL
     let searcher: Searcher
     private let lock = NSLock()
-    var embedder: TextEmbedder?
     private var current: IndexStatus
     private var indexing = false
     /// The source's change token at the last sync that finished, and when.
@@ -39,14 +34,13 @@ public final class MailLibrary: @unchecked Sendable {
     /// older value until Mail's index agrees, or for a few minutes at most.
     private var pendingRead: [Int64: (isRead: Bool, since: Date)] = [:]
 
-    public init(source: MailSource, embedder: TextEmbedder?, databaseURL: URL = MailLibrary.defaultDatabaseURL()) throws {
+    public init(source: MailSource, databaseURL: URL = MailLibrary.defaultDatabaseURL()) throws {
         self.source = source
-        self.embedder = embedder
+        self.databaseURL = databaseURL
         store = try IndexStore(url: databaseURL)
         searcher = Searcher(store: store)
-        let counts = try store.counts()
-        current = IndexStatus(phase: .idle, totalMessages: counts.messages, keywordIndexed: counts.messages,
-                              vectorIndexed: counts.vectors)
+        let count = try store.messageCount()
+        current = IndexStatus(phase: .idle, totalMessages: count, keywordIndexed: count)
     }
 
     /// ~/Library/Application Support/MailSift/index.sqlite
@@ -57,14 +51,9 @@ public final class MailLibrary: @unchecked Sendable {
 
     public func status() -> IndexStatus { locked { current } }
 
-    /// The embedding model may finish loading after the library is created.
-    public func setEmbedder(_ embedder: TextEmbedder?) { locked { self.embedder = embedder } }
-
-    public var canSearchByMeaning: Bool { locked { embedder != nil } }
-
     // MARK: - Indexing
 
-    /// Brings the keyword index in line with the source: removes messages that are gone, adds new ones.
+    /// Brings the index in line with the source: removes messages that are gone, adds and labels new ones.
     /// Skipped when the source reports no change since the last sync, up to ten minutes (a message file can land
     /// after its row without the store changing again). Returns whether it read the source.
     @discardableResult
@@ -77,18 +66,6 @@ public final class MailLibrary: @unchecked Sendable {
         try await indexRun(progress) { try await self.syncMessages(progress) }
         if let token { locked { synced = (token, Date()) } }
         return true
-    }
-
-    /// Embeds messages that have no vector yet, newest first. Cancellable; resumes where it stopped.
-    public func embedPending(progress: Progress? = nil) async throws {
-        try await indexRun(progress) { try await self.embedMessages(progress) }
-    }
-
-    public func runIndex(progress: Progress? = nil) async throws {
-        try await indexRun(progress) {
-            try await self.syncMessages(progress)
-            try await self.embedMessages(progress)
-        }
     }
 
     private func indexRun(_ progress: Progress?, _ body: () async throws -> Void) async throws {
@@ -112,12 +89,15 @@ public final class MailLibrary: @unchecked Sendable {
     private func syncMessages(_ progress: Progress?) async throws {
         report(progress) { $0.phase = .syncing; $0.message = nil }
         try store.upgradeKeywordIndex()
+        if try store.dropVectors() {
+            // The embedding model that went with them.
+            try? FileManager.default.removeItem(at: databaseURL.deletingLastPathComponent().appendingPathComponent("Models"))
+        }
         let metas = try source.listMessages()
         let stored = try store.allIDs()
         let gone = stored.subtracting(metas.map(\.id))
         if !gone.isEmpty {
             try store.delete(Array(gone))
-            searcher.invalidate()
         }
         let now = Date()
         let existing = locked {
@@ -153,43 +133,13 @@ public final class MailLibrary: @unchecked Sendable {
                 $0.message = failed > 0 ? "\(failed) messages could not be read." : nil
             }
         }
-    }
-
-    private func embedMessages(_ progress: Progress?) async throws {
-        guard let embedder = locked({ embedder }) else {
-            report(progress) { $0.message = "Embedding model not loaded; keyword search only." }
-            return
-        }
-        report(progress) { $0.phase = .embedding }
-        // Vectors made from an older document text are redone after the missing ones, newest first; until then
-        // the old ones keep serving search.
-        if try store.setting("embedText") != Self.embedText {
-            try store.setSetting("staleVectorsUpTo", String(try store.vectorState().maxSeq))
-            try store.setSetting("embedText", Self.embedText)
-        }
-        let stale = try store.setting("staleVectorsUpTo").flatMap(Int64.init) ?? 0
-        let pending = try store.idsMissingVectors() + (stale > 0 ? store.idsWithVectors(upTo: stale) : [])
-        for start in stride(from: 0, to: pending.count, by: Self.embedChunk) {
-            try Task.checkCancellation()
-            let docs = try store.documents(Array(pending[start..<min(start + Self.embedChunk, pending.count)]))
-            let vectors = try await embedder.embedDocuments(
-                docs.map { (title: $0.subject, body: String(Searcher.withoutLinks($0.body).prefix(Self.embedBodyLength))) })
-            try store.setVectors(zip(docs, vectors).map { (id: $0.id, vector: $1) })
-            try refreshCounts(progress)
-        }
-        // Also relabel when there are no labels yet or the categories changed since they were made.
-        let signature = categorySignature()
-        if try !pending.isEmpty || store.categoryIDs().isEmpty || store.setting("categorySignature") != signature {
-            try store.setCategories(try await categorize())
-            try store.setSetting("categorySignature", signature)
-        }
+        try labelMail()
     }
 
     private func refreshCounts(_ progress: Progress?, _ change: (inout IndexStatus) -> Void = { _ in }) throws {
-        let counts = try store.counts()
+        let count = try store.messageCount()
         report(progress) {
-            $0.keywordIndexed = counts.messages
-            $0.vectorIndexed = counts.vectors
+            $0.keywordIndexed = count
             change(&$0)
         }
     }
@@ -205,7 +155,7 @@ public final class MailLibrary: @unchecked Sendable {
     // MARK: - Reading
 
     public func search(_ query: String, filter: SearchFilter = .init(), limit: Int = 30) async throws -> [SearchHit] {
-        try await searcher.search(query, filter: filter, limit: limit, embedder: locked { embedder })
+        try searcher.search(query, filter: filter, limit: limit)
     }
 
     /// Newest messages, for browsing before any query.
@@ -213,7 +163,7 @@ public final class MailLibrary: @unchecked Sendable {
                        accounts: [String]? = nil, category: String? = nil) -> [SearchHit] {
         ((try? store.recent(box, limit: limit, offset: offset, excludingFlagged: excludingFlagged, isRead: isRead,
                             accounts: accounts, category: category)) ?? []).map {
-            SearchHit(meta: $0.meta, snippet: Searcher.snippet($0.body, terms: []), score: 0, match: .keyword)
+            SearchHit(meta: $0.meta, snippet: Searcher.snippet($0.body, terms: []))
         }
     }
 
@@ -327,7 +277,6 @@ public final class MailLibrary: @unchecked Sendable {
         switch action {
         case .trash, .junk:  // neither Trash nor Spam is indexed
             try store.delete(done)
-            searcher.invalidate()
             try refreshCounts(nil) { $0.totalMessages = max($0.totalMessages - done.count, 0) }
         case .archive: try store.setFlags(done, inInbox: false)
         case .markRead: try store.setFlags(done, isRead: true)

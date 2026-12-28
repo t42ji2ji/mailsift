@@ -2,8 +2,8 @@
   var root = document.documentElement;
 
   var titles = {
-    en: "MailSift — find any email by describing it",
-    zh: "MailSift — 用一句話找到任何一封信"
+    en: "MailSift — a fast Gmail app that sorts your mail",
+    zh: "MailSift — 會自動分類的 Mac 版 Gmail app"
   };
   function setLang(lang, remember) {
     root.setAttribute("data-lang", lang);

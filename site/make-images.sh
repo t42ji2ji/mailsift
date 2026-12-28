@@ -25,7 +25,7 @@ SF="/System/Library/Fonts/SFNS.ttf"
 magick -size 1200x630 "xc:#f6f6f6" \
   -fill "#000000" -draw "roundrectangle 96,214 136,254 10,10" \
   -font "$SF" -pointsize 92 -fill "#000000" -stroke "#000000" -strokewidth 3 -gravity northwest -annotate +160+196 "MailSift" \
-  -font "$SF" -stroke none -pointsize 40 -fill "#858585" -annotate +98+330 "Find any email by describing it." \
+  -font "$SF" -stroke none -pointsize 40 -fill "#858585" -annotate +98+330 "Your Gmail, sorted and quick to search." \
   -font "$SF" -pointsize 26 -fill "#a3a3a3" -annotate +98+520 "macOS · free and open source" \
   \( assets/icon.png -resize 280x280 \) -gravity east -geometry +110+0 -composite \
   og-image.png
