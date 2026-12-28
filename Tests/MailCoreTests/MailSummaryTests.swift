@@ -4,11 +4,14 @@ import XCTest
 final class MailSummaryTests: XCTestCase {
     func testCodesAndSignInMailAreSecret() {
         for (subject, body) in [("Your code", "Your verification code is 123456"), ("新裝置登入", "有人在新裝置登入"), ("您好", "驗證碼：123456"),
-                                ("Reset", "Click to reset your password"), ("Welcome back", "Here is your magic link"), ("ログインのお知らせ", "")] {
+                                ("Reset", "Click to reset your password"), ("Welcome back", "Here is your magic link"), ("ログインのお知らせ", ""),
+                                ("Here’s your Dia code", "Your Dia code is 007168"), ("Your Code - 552194", ""), ("EWHKXK is your Gravatar code", ""),
+                                ("Your one-time payment authentication code", ""), ("新设备登录", ""), ("[Binance] Authorize New Device 1.2.3.4", ""),
+                                ("验证你的邮箱", ""), ("請進行設備授權認證", "")] {
             XCTAssertTrue(MailSummary.isSecret(subject: subject, body: body), subject)
         }
         for (subject, body) in [("信用卡帳單", "本期帳單 1234 元，請登入網路銀行查詢"), ("Payment declined", "Update your card before January 3."),
-                                ("Lunch?", "Want to grab lunch tomorrow")] {
+                                ("Lunch?", "Want to grab lunch tomorrow"), ("Grab your discount code here", "20% off"), ("This week in Claude Code", "New commands")] {
             XCTAssertFalse(MailSummary.isSecret(subject: subject, body: body), subject)
         }
     }

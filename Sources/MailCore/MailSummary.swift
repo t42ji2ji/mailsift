@@ -15,7 +15,7 @@ public enum MailSummary {
         let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
         return CategoryRules.security.matches(subject)
             || subject.range(of: #"ログイン|パスワード|認証"#, options: options) != nil
-            || (subject + "\n" + body).range(of: #"驗證碼|验证码|認證碼|動態密碼|一次性密碼|重設密碼|密碼重設|重置密碼|\bOTP\b|(verification|security|confirmation|login|log-in|sign-in|access|one-time) code|one-time pass|passcode|magic link|(sign|log)[- ]?in link|reset (your |the )?password|password reset|(認証|確認)(コード|番号)|ワンタイム"#, options: options) != nil
+            || (subject + "\n" + body).range(of: #"驗證碼|验证码|認證碼|動態密碼|一次性密碼|重設密碼|密碼重設|重置密碼|\bOTP\b|(verification|security|confirmation|login|log-in|sign-in|access|one-time) code|one-time pass|passcode|magic link|(authentication|recovery) code|\byour (\w+ )?code( is|:)|\bis your (\w+ )?code\b|new device|新(裝置|設備|设备|装置)|登录异常|(sign|log)[- ]?in link|reset (your |the )?password|password reset|(認証|確認)(コード|番号)|ワンタイム"#, options: options) != nil
     }
 
     /// Blocks for a few seconds: call it off the main thread. Claude gets no tools, and nothing is kept of the conversation.

@@ -5,10 +5,10 @@ import Foundation
 /// Only general words and widely used services belong here; what is particular to one mailbox goes in a custom category.
 enum CategoryRules {
     /// Bump when the rules change; all mail is then labelled again.
-    static let version = "1"
+    static let version = "2"
 
     /// Codes, sign-ins, passwords and account security.
-    static let security = Pattern(#"驗證|認證碼|確認碼|一次性|登入|登錄|密碼|通行密鑰|異常活動|安全性(快訊|警示|通知)|verification|verify|sign[- ]?in\b|signed in|log[- ]?in\b|logged in|one[- ]time (code|pass)|(confirmation|security|login) code|passcode|password|passkey|two[- ]factor|2fa|security (alert|key|notice)|suspicious|confirm your (e-?mail|account)|magic link"#)
+    static let security = Pattern(#"驗證|認證碼|確認碼|一次性|登入|登錄|密碼|通行密鑰|異常活動|安全性(快訊|警示|通知)|verification|verify|sign[- ]?in\b|signed in|log[- ]?in\b|logged in|one[- ]time (code|pass)|(confirmation|security|login) code|passcode|password|passkey|two[- ]factor|2fa|security (alert|key|notice)|suspicious|confirm your (e-?mail|account)|magic link|(authentication|recovery|access) code|\bis your (\w+ )?code\b|\byour (?!discount|promo|coupon|referral|invit|gift|voucher|source|claude|vs)\w+ code\b|^your code\b|\bcode is\b|new device|device authori[sz]ation|新(裝置|設備|设备|装置)|(設備|裝置|设备|装置)(進行)?(授權|授权|登录)|(帳戶|帳號)安全|安全資訊|验证(码|你|您|邮箱|电子)|登录(异常|提醒|通知|验证)|(重置|重设|修改|登录)密码|確認你的電子郵件|確認您的電子郵件"#)
     private static let policy = Pattern(#"服務條款|隱私權|terms of (service|use)|privacy (policy|notice|statement)|(update|change)s? to .{0,40}(terms|policy|policies|agreement)"#)
     private static let bill = Pattern(#"收據|發票|帳單|賬單|月結單|對帳單|\breceipts?\b|\binvoices?\b|billing statement|account statement|領収書|payment (failed|to|received|unsuccessful|declined|confirm|method)|refund"#)
     private static let payment = Pattern(#"付款|支付|扣款|繳費|繳款|收費|轉帳|轉賬|匯款|匯入|入帳|到帳|到賬|消費|刷卡|交易|存款|存入|提領|提款|提幣|存幣|儲值|入金|出金|帳務|退款|退貨|強平|訂單|訂購|預訂|訂餐|購買|出貨|到貨|取貨|寄件|配送|送達|包裹|訂位|訂房|機票|電子票|訂票|購票|取票|車票|行程|委託|成交|\bpayments?\b|\borders?\b|\bpurchase|(has|been|order|items?) shipped|shipping|shipment|out for delivery|delivered|delivery|\bpackage\b|\bbooking|reservation|itinerary|e-?ticket|your tickets?|subscription|renewal|withdraw|deposit|transaction|charged|payout|\btrip\b|ご予約|ご注文"#)
