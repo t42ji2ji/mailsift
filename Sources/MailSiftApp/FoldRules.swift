@@ -27,11 +27,11 @@ struct FoldRule: Codable, Identifiable, Equatable {
 
     static let key = "foldRules"
 
-    static func load() -> [FoldRule] {
+    static func load(_ key: String = key) -> [FoldRule] {
         UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([FoldRule].self, from: $0) } ?? []
     }
 
-    static func save(_ rules: [FoldRule]) {
+    static func save(_ rules: [FoldRule], _ key: String = key) {
         UserDefaults.standard.set(try? JSONEncoder().encode(rules), forKey: key)
     }
 }

@@ -138,6 +138,12 @@ private struct NotificationSettings: View {
                         .font(.system(size: 13))
                     }
                 }
+                if !notifier.quiet.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("這些信不通知", "Never notify for")).font(.system(size: 13, weight: .medium))
+                        RuleList(rules: notifier.quiet) { rule in notifier.quiet.removeAll { $0.id == rule.id } }
+                    }
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         BrandLogo(backend: .claude, size: 13)
@@ -314,23 +320,30 @@ private struct FoldRuleSettings: View {
             }
             .toggleStyle(.switch)
             if !search.foldRules.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(search.foldRules) { rule in
-                        HStack(spacing: 10) {
-                            Text(rule.name).font(.system(size: 13, weight: .medium))
-                            Text(rule.summary).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
-                            Spacer(minLength: 8)
-                            IconButton(symbol: "trash", help: L("刪除", "Delete")) {
-                                search.saveFoldRules(search.foldRules.filter { $0.id != rule.id })
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(height: 38)
-                    }
-                }
-                .hairlineBorder()
+                RuleList(rules: search.foldRules) { rule in search.saveFoldRules(search.foldRules.filter { $0.id != rule.id }) }
             }
         }
+    }
+}
+
+private struct RuleList: View {
+    let rules: [FoldRule]
+    let delete: (FoldRule) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rules) { rule in
+                HStack(spacing: 10) {
+                    Text(rule.name).font(.system(size: 13, weight: .medium))
+                    Text(rule.summary).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Spacer(minLength: 8)
+                    IconButton(symbol: "trash", help: L("刪除", "Delete")) { delete(rule) }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 38)
+            }
+        }
+        .hairlineBorder()
     }
 }
 

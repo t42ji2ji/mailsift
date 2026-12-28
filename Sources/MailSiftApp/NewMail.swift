@@ -18,6 +18,10 @@ final class NewMailNotifier {
     var muted = Set(UserDefaults.standard.stringArray(forKey: "notifyMuted") ?? ["newsletter", "promo", "dev"]) {
         didSet { UserDefaults.standard.set(Array(muted), forKey: "notifyMuted") }
     }
+    /// Mail that stays quiet whatever its category.
+    var quiet = FoldRule.load("notifyQuiet") {
+        didSet { FoldRule.save(quiet, "notifyQuiet") }
+    }
     /// Accounts whose notifications Claude sums up in one line.
     var summarized = Set(UserDefaults.standard.stringArray(forKey: "notifySummarized") ?? []) {
         didSet { UserDefaults.standard.set(Array(summarized), forKey: "notifySummarized") }
@@ -80,7 +84,7 @@ final class NewMailNotifier {
                 }
                 waiting[key] = nil
                 seen.insert(key)
-                if wanted, !(a.category.map(muted.contains) ?? false) { show.append(a) }
+                if wanted, !(a.category.map(muted.contains) ?? false), !quiet.contains(where: { $0.matches(a.meta) }) { show.append(a) }
             }
             seen.formIntersection(keys)
             UserDefaults.standard.set(Array(seen), forKey: "notifySeen")
